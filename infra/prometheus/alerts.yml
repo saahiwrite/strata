@@ -1,6 +1,7 @@
 # Alert rules for the target services (FR2).
 # Every alert keeps the target's `service` and `container` labels, so the
 # healer knows which service is broken and which container to act on.
+# What to do when one fires: docs/runbook/alerts.md
 groups:
   - name: strata-target-services
     rules:
