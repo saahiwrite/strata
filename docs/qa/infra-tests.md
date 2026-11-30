@@ -108,6 +108,7 @@ the same network the healer uses.
 | QA-INF-25 | `mvn -B verify` locally | all | All tests pass | 315 unit tests in strata-healer, 23 + 23 in the two target services, 8 ITs; 0 failures; 58.6s | Pass |
 | QA-INF-26 | Coverage summary script | NFR (tests) | Table per module plus total | Total line 94.9%, branch 86.4% (table below) | Pass |
 | QA-INF-27 | Infra job checks (promtool, amtool, `docker compose config -q`) | FR2 | All pass | All pass locally; same steps green on main in CI | Pass |
+| QA-INF-28 | Test results summary script (#87) | NFR (tests) | Table per module and kind, failing tests listed, exit 1 on failure | 376 tests (322 unit + 8 IT in strata-healer, 23 + 23 in the target services), 0 failed. A fake report with 1 failure and 1 error listed both by name and exited 1 | Pass |
 
 ## Defects
 

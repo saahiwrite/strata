@@ -22,6 +22,23 @@ jobs:
       - name: mvn verify
         run: mvn -B verify
 
+      # Test counts per module and the names of any failing tests (#87).
+      - name: Test results summary
+        if: always()
+        run: |
+          echo "## Test results" >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/scripts/test_summary.py . | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            **/target/surefire-reports/
+            **/target/failsafe-reports/
+          if-no-files-found: warn
+
       - name: Coverage summary
         if: always()
         run: |
