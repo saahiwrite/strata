@@ -6,6 +6,7 @@ Docker socket proxy and CI. The other sections of the QA doc cover the healer
 rules, policy and target services.
 
 Every result below comes from a real run on 2026-11-27, on main at `4d073da`.
+QA-INF-23 and QA-INF-29 to QA-INF-31 were run again on 2026-11-30 for the proxy fix (#89).
 
 ## How we test this part
 
@@ -21,7 +22,7 @@ Every result below comes from a real run on 2026-11-27, on main at `4d073da`.
   scraped, logs reaching Loki, the proxy's allow list, and the real time from a
   crash to an alert to recovery.
 - **CI.** Every push and PR runs `mvn -B verify` (unit tests, ITs, JaCoCo) and the
-  infra job (promtool, amtool, `docker compose config`).
+  infra job (promtool, amtool, `docker compose config`, the docker-proxy allow list check).
 
 ## Scope
 
@@ -98,8 +99,11 @@ the same network the healer uses.
 | QA-INF-20 | Grafana up with the dashboard provisioned | FR12 | `/api/health` ok, "STRATA target services" dashboard present | database ok, Grafana 12.0.0, dashboard in the STRATA folder | Pass |
 | QA-INF-21 | Proxy allows what the healer needs | FR7 | `GET /containers/json` = 200 | 200 | Pass |
 | QA-INF-22 | Proxy blocks the rest | FR4 | 403 for `/images/json`, `/v1.43/images/json`, `/volumes`, `/info`, `/events`, `POST /build`, `POST /exec/{id}/start`, `GET /exec/{id}/json` | All 403 | Pass |
-| QA-INF-23 | Proxy blocks creating an exec | FR4 | `POST /containers/{id}/exec` = 403 | **201**, exec instance created (it can't be started, see D-1) | Fail |
+| QA-INF-23 | Proxy blocks creating an exec | FR4 | `POST /containers/{id}/exec` = 403 | First run (11-27): **201**, exec created (D-1). Retest 11-30 after #89: 403 | Pass (after fix) |
 | QA-INF-24 | End to end: `docker stop` order-service | FR2, FR7, FR9 | Alert reaches Alertmanager, healer restarts the container, verifier confirms | ServiceDown in Alertmanager after 15s, container running again after 23s, verifier "recovered (3 healthy checks in a row)" 12.7s after the restart | Pass |
+| QA-INF-29 | Proxy allow list check (`.github/scripts/check_docker_proxy.sh`, #89), 31 calls with names that don't exist | FR4, FR7 | The healer's 11 calls (list, inspect, create, start, stop, restart, remove, network connect/disconnect, ping, version) reach Docker. 20 others get 403: exec, archive read and write, export, logs, update, kill, pause, rename, attach, container and network prune, network create and delete, /exec, images, info, volumes, build | 31/31 as expected, 2.3s. With the old stock template 15 of the 31 fail, so the check catches D-1 | Pass |
+| QA-INF-30 | Scale out and rollback calls through the proxy on a real throwaway container (#89) | FR7 | create 201, start 204, inspect 200, network connect and disconnect 200, restart 204, stop 204, remove 204; exec on it 403 | All as expected, container gone afterwards | Pass |
+| QA-INF-31 | S01 on the stack with the new proxy rules (#89) | FR7, FR9 | Healer restarts order-service through the proxy, verifier confirms | Running again 20s after the crash, verifier "recovered (3 healthy checks in a row)" 12s after the restart, no 403 in the healer log | Pass |
 
 ### CI
 
@@ -114,7 +118,7 @@ the same network the healer uses.
 
 | ID | Found by | Problem | Status |
 |---|---|---|---|
-| D-1 | QA-INF-23 | docker-proxy lets `POST /containers/{id}/exec` through, because `CONTAINERS=1` and `POST=1` allow every POST under `/containers`. The exec instance is created, but `POST /exec/{id}/start` is denied (`EXEC=0`), so no command runs. The compose comment said exec gets 403, which was wrong. | Open, low risk. Comment in `docker-compose.yml` corrected in this PR. A real fix needs our own HAProxy rule for `/containers/*/exec`, tracked for later. |
+| D-1 | QA-INF-23 | docker-proxy let every method through under `/containers` and `/networks`, because `CONTAINERS=1`, `NETWORKS=1` and `POST=1` switch whole sections on. So `POST /containers/{id}/exec` created an exec (it couldn't be started, `EXEC=0`), and `PUT /containers/{id}/archive` (write files into a container), `/update`, `/kill`, `POST /containers/prune` and network create/delete also reached Docker. | Fixed in #89: our own HAProxy template (`infra/docker-proxy/haproxy.cfg.template`) allows only the healer's calls. Covered by QA-INF-23 and QA-INF-29 to QA-INF-31, and the check runs in the CI infra job. |
 | D-2 | Live run (#75) | The first restart in almost every incident failed with `NoHttpResponseException`: the proxy closes idle keep-alive connections after 10s and the pooled client reused a dead one. | Fixed in #75 (`FreshConnectionDockerHttpClient`), covered by QA-INF-15 and QA-INF-24. |
 | D-3 | Live run (#40) | HighMemory at 80% never fired: the JVM hit OutOfMemoryError at about 80% heap with the `/chaos/memory` leak. | Fixed in #40, threshold now 50%, covered by QA-INF-07. |
 | D-4 | QA-INF-11 | `PrometheusClient` used `Double.parseDouble` on sample values. Java reads `NaN` but not Prometheus's `+Inf` / `-Inf`, and a missing or bad value threw `NumberFormatException`. The verifier only catches `PrometheusException`, so one bad sample would escape the recovery check instead of counting as "not recovered yet". | Fixed: `+Inf`/`-Inf` parsed, bad values wrapped in `PrometheusException`. Covered by QA-INF-11. |
