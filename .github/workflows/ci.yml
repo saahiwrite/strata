@@ -68,3 +68,6 @@ jobs:
 
       - name: Check docker-compose.yml
         run: cp .env.example .env && docker compose config -q
+
+      - name: Check docker-proxy allow list
+        run: .github/scripts/check_docker_proxy.sh

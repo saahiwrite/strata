@@ -168,4 +168,6 @@ Alertmanager keeps retrying the webhook, but nothing gets healed. Check
 `docker compose ps strata-healer` and `docker compose logs --tail 100 strata-healer`.
 It needs Postgres to be healthy and docker-proxy to be running. Restarts from the
 healer go through docker-proxy, so if every action fails with 403, check the proxy
-settings in `docker-compose.yml`.
+allow list in `infra/docker-proxy/haproxy.cfg.template` and run
+`.github/scripts/check_docker_proxy.sh`. A new kind of action that needs another
+Docker call has to be added to that list.
