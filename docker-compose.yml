@@ -57,6 +57,9 @@ services:
       EVENTS: 0
       PING: 1
       VERSION: 1
+      # Listen on IPv4 only. The healer reaches it over the Compose network (IPv4); on Linux
+      # hosts without IPv6 (CI runners, some servers) haproxy can't bind :::2375 and exits.
+      DISABLE_IPV6: 1
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:

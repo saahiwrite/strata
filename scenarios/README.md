@@ -49,6 +49,18 @@ Alert thresholds (from `infra/prometheus/alerts.yml`): `ServiceDown` after 10 s 
 
 Error-rate and latency alerts are computed from requests, so the scenarios that need them (S05 to S10) send traffic after flipping the switch. A restart also resets the switches, because they live in memory: that is what lets a restart fix S05 to S12.
 
+## Checking that STRATA heals on its own
+
+`heal-check.sh` runs S01 on the real Docker Compose stack and checks the outcome, not just the injection: an incident must open, STRATA must restart order-service with no human, the incident must end `RESOLVED` and the audit chain must still verify. It exits non-zero otherwise, and CI runs it on every push and pull request (job `compose-heal`).
+
+```bash
+mvn -B package -DskipTests && cp .env.example .env   # once
+./scenarios/heal-check.sh            # docker compose up -d --build, then crash and wait
+./scenarios/heal-check.sh --no-up    # the stack is already running
+```
+
+`benchmark.py` does the same for S01 to S12 in a row and writes the results to `docs/benchmark/` (see its README).
+
 ## Failure switches
 
 Both `order-service` and `inventory-service` expose the same switches. They never affect `/chaos` or `/actuator`, so a switch can always be turned off and Prometheus can always scrape.
