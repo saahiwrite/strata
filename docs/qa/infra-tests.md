@@ -7,6 +7,7 @@ rules, policy and target services.
 
 Every result below comes from a real run on 2026-11-27, on main at `4d073da`.
 QA-INF-23 and QA-INF-29 to QA-INF-31 were run again on 2026-11-30 for the proxy fix (#89).
+QA-INF-32 and QA-INF-33 were run on 2026-12-01.
 
 ## How we test this part
 
@@ -33,7 +34,8 @@ the docker-proxy allow list, Loki log intake, Grafana provisioning, CI jobs.
 
 Not tested here:
 - Promtail parsing of every log field. We only check that logs from every container arrive.
-- Grafana panel contents. We check the dashboard is provisioned, not each query.
+- Grafana panel contents. We check the dashboard is provisioned and that every
+  query parses (QA-INF-33), not that each panel shows the right numbers.
   The healer metrics row (#64) is not merged yet.
 - Alertmanager grouping and repeat timing. There is one webhook receiver and the
   healer deduplicates incidents itself.
@@ -49,6 +51,8 @@ Not tested here:
 | Prometheus / promtool | prom/prometheus v3.5.0 |
 | Alertmanager / amtool | prom/alertmanager v0.28.1 |
 | Grafana | 12.0.0 |
+| Loki / Promtail | grafana/loki 3.5.0, grafana/promtail 3.5.0 |
+| Blackbox exporter | prom/blackbox-exporter v0.27.0 |
 | Docker proxy | tecnativa/docker-socket-proxy v0.5.0 |
 | Test tools | JUnit 5, Testcontainers, JaCoCo, curl (curlimages/curl 8.11.1) |
 | Test data | Series written in `infra/prometheus/tests/alerts-test.yml`; fake Prometheus HTTP server in `PrometheusClientTest` |
@@ -113,6 +117,8 @@ the same network the healer uses.
 | QA-INF-26 | Coverage summary script | NFR (tests) | Table per module plus total | Total line 94.9%, branch 86.4% (table below) | Pass |
 | QA-INF-27 | Infra job checks (promtool, amtool, `docker compose config -q`) | FR2 | All pass | All pass locally; same steps green on main in CI | Pass |
 | QA-INF-28 | Test results summary script (#87) | NFR (tests) | Table per module and kind, failing tests listed, exit 1 on failure | 376 tests (322 unit + 8 IT in strata-healer, 23 + 23 in the target services), 0 failed. A fake report with 1 failure and 1 error listed both by name and exited 1 | Pass |
+| QA-INF-32 | Loki, Promtail and blackbox config checks (`-verify-config`, `-check-syntax`, `--config.check`), added to the infra job | FR3, FR1 | Our 3 configs pass. A broken copy of each fails: Loki schema `v99`, an unknown key in a Promtail scrape config, `timout` in a blackbox module | All 3 pass. All 3 broken copies exit 1 with the bad line named | Pass |
+| QA-INF-33 | Grafana dashboard check (`.github/scripts/check_grafana_dashboards.py`) plus `promtool check rules` on the dashboard's Prometheus queries | FR12 | main's dashboard passes. A broken copy fails on a repeated panel id, an unknown datasource uid, bad PromQL and a file that is not JSON | main: 6 panels, 6 queries parsed, pass. All 4 broken cases reported. The #64 dashboard (open PR, 13 panels, 17 queries) also passes | Pass |
 
 ## Defects
 

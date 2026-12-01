@@ -71,3 +71,18 @@ jobs:
 
       - name: Check docker-proxy allow list
         run: .github/scripts/check_docker_proxy.sh
+
+      # Loki, Promtail and the blackbox exporter only read their config at startup,
+      # so a typo there used to show up only on `docker compose up`.
+      - name: Check Loki, Promtail and blackbox configs
+        run: |
+          docker run --rm -v "$PWD/infra/loki:/l" grafana/loki:3.5.0 -config.file=/l/loki.yml -verify-config
+          docker run --rm -v "$PWD/infra/promtail:/p" grafana/promtail:3.5.0 -config.file=/p/promtail.yml -check-syntax
+          docker run --rm -v "$PWD/infra/blackbox:/b" prom/blackbox-exporter:v0.27.0 --config.file=/b/blackbox.yml --config.check
+
+      # Dashboards: valid JSON, unique ids, known datasource uids, and every
+      # Prometheus query parsed by promtool.
+      - name: Check Grafana dashboards
+        run: |
+          python3 .github/scripts/check_grafana_dashboards.py . --promql-out "$RUNNER_TEMP/dashboard-queries.yml"
+          docker run --rm -v "$RUNNER_TEMP:/q" --entrypoint promtool prom/prometheus:v3.5.0 check rules /q/dashboard-queries.yml
