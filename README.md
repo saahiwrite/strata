@@ -78,16 +78,17 @@ strata/
       model/              Shared types between the stages: Alert, Diagnosis, ActionType, AutonomyLevel, RiskAssessment, ExecutionResult
       api/                REST endpoints: Alertmanager webhook, incidents, audit and trust; security counts; approvals (ApprovalController)
       detection/          Turns incoming alerts into incidents (AlertParser, IncidentService)
-      diagnosis/          RuleMatcher (rules.yaml) and LokiLogClient; Diagnoser chain, LlmDiagnoser and OllamaClient (in review, #58)
-      validation/         ActionValidator (allow-list); LogScreen for prompt injection (in review, #65)
+      diagnosis/          RuleMatcher (rules.yaml), LokiLogClient, the Diagnoser chain, LlmDiagnoser and OllamaClient
+      validation/         ActionValidator (allow-list) and LogScreen (prompt injection)
       policy/             PolicyLoader and RiskScorer (score 0-100 → L0-L3); AutonomyRules (in review, #69)
       execution/          DockerActionExecutor (restart), ScaleOutAction, RollbackAction (canary), CooldownGuard
       verification/       PrometheusClient and PrometheusRecoveryVerifier
       trust/              TrustService: per-action successes, failures and earned-autonomy standing
-      audit/              Hash-chained audit log (HashChain, AuditLogService); InjectionReport (in review, #65)
+      audit/              Hash-chained audit log (HashChain, AuditLogService) and InjectionReport
       orchestration/      HealingOrchestrator; split into DiagnosisStage, AssessmentStage, ExecutionStage and IncidentLifecycle; ApprovalService for L2 decisions
       persistence/        Database access: read repositories and write stores (Spring JDBC)
-      dashboard/          Thymeleaf dashboard (planned, #44)
+      metrics/            HealerMetrics and AutonomyGauges on /actuator/prometheus (in review, #78)
+      dashboard/          Thymeleaf dashboard (in review, #72)
     src/main/resources/
       policy.yaml         Risk weights, level thresholds, environments, per-action risk, LLM floor, autonomy rules and the allow-list
       rules.yaml          Diagnosis rules (alert + optional log text → action and confidence)
@@ -98,10 +99,11 @@ strata/
     prometheus/           Scrape config, alert rules and promtool tests
     alertmanager/         Routes alerts to the healer's webhook
     loki/  promtail/      Log storage and log shipping
-    grafana/              Data sources and the STRATA dashboard (up/down, error rate, latency, memory, logs)
-  scenarios/              Catalogue of the 18 injected failures (README.md) and inject.sh
-  docs/                   Phase 1 design document (phase1-design.md); benchmark results (planned, #46)
-  .github/workflows/      CI: mvn verify, promtool rule tests, amtool and compose config checks
+    grafana/              Data sources and the STRATA dashboard (up/down, error rate, latency, memory, logs; a "STRATA decisions" row is in review, #78)
+    blackbox/             Probes Nginx for the GatewayDown alert
+  scenarios/              Catalogue of the 18 injected failures (README.md), inject.sh, heal-check.sh (crash → heal on the real stack) and benchmark.py
+  docs/                   Phase 1 design (phase1-design.md), benchmark results (benchmark/), alert runbook (runbook/alerts.md), QA test cases (qa/)
+  .github/workflows/      CI: mvn verify with coverage and test summaries, promtool rule tests, amtool and compose config checks, and the Compose heal check
   .env.example            Example environment variables (copy to .env)
   pom.xml                 Parent pom (Spring Boot 3.3, Java 21); lists every Maven module
 ```
@@ -131,18 +133,23 @@ mvn clean package -DskipTests
 # Loki, Promtail, Grafana and the STRATA healer
 docker compose up --build
 
-# With the local LLM for errors no rule matches (once #58 is merged; downloads the
-# qwen2.5:0.5b model once, about 400 MB)
+# With the local LLM for errors no rule matches (downloads the qwen2.5:0.5b
+# model once, about 400 MB)
 docker compose --profile llm up --build
 
 # Run all tests: unit tests and the Testcontainers integration tests (Docker must be running)
 mvn verify
 ```
 
-**Primary use case (crash → automatic restart):**
+**Primary use case (crash → automatic restart), on the running stack:**
 
 ```bash
-# Crash order-service through its failure switch
+# One command: docker compose up, crash order-service, and wait for STRATA to restart it
+# on its own. Passes only if the incident ends RESOLVED, the container runs again and the
+# audit chain verifies. CI runs the same script on every push and pull request.
+./scenarios/heal-check.sh
+
+# Or by hand, with the stack already up: crash order-service through its failure switch
 ./scenarios/inject.sh crash order-service
 
 # Watch STRATA detect, restart and verify it, then check the incident and audit log
@@ -152,7 +159,14 @@ curl http://localhost:9000/api/audit/verify
 curl http://localhost:9000/api/trust
 ```
 
-On a fresh clone the healer restarted order-service about 25 s after the crash, and the incident showed `RESOLVED` about 20 s after that.
+On a fresh `docker compose up` (2026-11-29) the incident opened 22 s after the crash and was `RESOLVED` at 30 s, with a `RESTART` at L0 and no human involved:
+
+```
+[06:22:18] crashing order-service (S01)
+[06:22:40] incident 1 opened after 22s
+[06:22:48] incident 1 RESOLVED after 30s; strata-order-service-1 is running again
+[06:22:49] PASSED: crash -> incident in 22s -> RESTART at L0_AUTO -> RESOLVED in 30s, audit chain valid
+```
 
 **Secondary use case (bad deployment → rollback with approval):** the rollback action (#66) and the approval API (#71) are merged, but injecting a bad deployment (#41) and the dashboard (#44) are still being built. The commands will be `./scenarios/inject.sh scenario S14`, then approving the pending rollback on `http://localhost:9000/dashboard`. Until the dashboard exists, `GET /api/approvals` lists what is waiting and `POST /api/approvals/{id}/approve` (or `/deny`) answers it.
 
@@ -168,8 +182,8 @@ On macOS with Colima instead of Docker Desktop, clone the repo somewhere under y
 | `HEALER_PORT` | Port of the STRATA healer (default 9000) |
 | `POSTGRES_PORT`, `PROMETHEUS_PORT`, `ALERTMANAGER_PORT`, `LOKI_PORT`, `GRAFANA_PORT` | Optional host ports (5432, 9090, 9093, 3100, 3000). Change only if a port is taken |
 | `GRAFANA_ADMIN_PASSWORD` | Grafana admin password (default `admin`). Dashboards can be viewed without logging in |
-| `OLLAMA_PORT`, `STRATA_LLM_MODEL` | Optional, with the `llm` profile: Ollama's host port (11434) and the model (default `qwen2.5:0.5b`) (#58) |
-| `DOCKER_HOST` | Only if docker-java can't find the Docker socket (some macOS/Windows setups) |
+| `OLLAMA_PORT`, `STRATA_LLM_MODEL` | Optional, with the `llm` profile: Ollama's host port (11434) and the model (default `qwen2.5:0.5b`) |
+| `DOCKER_HOST` | Only when running the healer outside Compose and docker-java can't find the Docker socket. In Compose the healer talks to Docker through `docker-proxy` (#70) |
 
 ## Feature Status
 
@@ -178,23 +192,23 @@ On macOS with Colima instead of Docker Desktop, clone the repo somewhere under y
 | Functional Requirement (from Phase 1) | Status | Where to Find It |
 |---|---|---|
 | FR1: Services expose metrics, JSON logs and failure switches (error, slow, crash, memory growth) | Complete | `target-services/*/chaos/` (`ChaosController`, `ChaosFilter`, `MemoryLeak`, `Terminator`), `logback-spring.xml`, `/actuator/prometheus`. Switches for S14-S17 (bad deploy, planted log lines) are #41 and #42 |
-| FR2: Alert on defined thresholds and open an incident | Complete | `infra/prometheus/alerts.yml` (`ServiceDown`, `HighErrorRate`), `infra/alertmanager/alertmanager.yml`, `api/AlertWebhookController`, `detection/AlertParser`, `detection/IncidentService`. **In review:** `HighLatency` (p95 over 1 s) and `HighMemory` (heap over 50%) for S08-S12 (#40). Nginx down: #45 |
-| FR3: Diagnose with rules first; use the LLM when no rule matches | Partial | Rules: `diagnosis/RuleMatcher`, `rules.yaml`, `diagnosis/LokiLogClient`. **In review (#58):** `Diagnoser`, `DiagnosisChain`, `LlmDiagnoser`, `OllamaClient`; Ollama in Compose |
-| FR4: Treat logs as untrusted and run only allow-listed actions | Partial | `validation/ActionValidator`, `policy/AllowList`, `allowList` in `policy.yaml`. **In review:** the LLM can't choose the target and its reply is parsed strictly (#58); `validation/LogScreen`, the `INJECTION_SUSPECTED` audit entry and `GET /api/security/injections` (#65) |
+| FR2: Alert on defined thresholds and open an incident | Complete | `infra/prometheus/alerts.yml` (`ServiceDown`, `HighErrorRate`), `infra/alertmanager/alertmanager.yml`, `api/AlertWebhookController`, `detection/AlertParser`, `detection/IncidentService`. `HighLatency` (p95 over 1 s) and `HighMemory` (heap over 50%) for S08-S12 (#40); `GatewayDown` when Nginx stops answering, via the blackbox exporter (S18, #74) |
+| FR3: Diagnose with rules first; use the LLM when no rule matches | Complete | Rules: `diagnosis/RuleMatcher`, `rules.yaml`, `diagnosis/LokiLogClient`. LLM (#58): `Diagnoser`, `DiagnosisChain`, `LlmDiagnoser`, `OllamaClient`; Ollama in Compose (`--profile llm`) |
+| FR4: Treat logs as untrusted and run only allow-listed actions | Complete | `validation/ActionValidator`, `policy/AllowList`, `allowList` in `policy.yaml`; the LLM can't choose the target and its reply is parsed strictly (#58); `validation/LogScreen`, the `INJECTION_SUSPECTED` audit entry and `GET /api/security/injections` (#65); the healer reaches Docker only through a proxy that allows the calls its actions make (#70) |
 | FR5: Score each action by blast radius, reversibility, environment, diagnosis confidence and past failures | Complete | `policy/RiskScorer`, `policy/PolicyLoader`, `policy.yaml` |
-| FR6: Map the score to L0 auto, L1 auto with undo, L2 approval, L3 human only | Complete | `policy/RiskScorer`, `thresholds` and `minLevel` in `policy.yaml`, `model/AutonomyLevel`, `orchestration/HealingOrchestrator`. **In review:** every LLM proposal needs approval (`diagnosis.llm.minLevel`, #58) |
+| FR6: Map the score to L0 auto, L1 auto with undo, L2 approval, L3 human only | Complete | `policy/RiskScorer`, `thresholds` and `minLevel` in `policy.yaml`, `model/AutonomyLevel`, `orchestration/HealingOrchestrator`; every LLM proposal needs approval (`diagnosis.llm.minLevel`, #58) |
 | FR7: Support restart, scale out and rollback | Complete | `execution/DockerActionExecutor` (restart), `execution/ScaleOutAction` (up to 3 instances), `execution/RollbackAction` (canary: one instance first, verified, then the rest), `execution/CooldownGuard`; rules `HighLatency → SCALE_OUT` and `HighErrorRate` after a deploy `→ ROLLBACK` (#66). Tested with a mocked Docker client so far |
 | FR8: For L2, show a preview, wait for approval, fall back to a safe action on timeout | Complete | `orchestration/ApprovalService` and `api/ApprovalController` (#71): `GET /api/approvals` shows each waiting decision with a one-line preview, its risk and when it expires; `POST /api/approvals/{id}/approve` runs it, `/deny` hands the incident to a human. A decision can be answered once. With no answer after 30 minutes (`strata.approval.timeout-minutes`) it goes to a human and never runs on its own. Every answer is audited. Tested with `ApprovalServiceTest`, `ApprovalControllerTest` and `RollbackApprovalIT`. The dashboard buttons are #44 |
 | FR9: Verify recovery; roll back and escalate if the service did not recover | Partial | `verification/PrometheusRecoveryVerifier`, `verification/PrometheusClient`; a failed check escalates and counts as a trust failure. When the service doesn't recover, `ExecutionStage` undoes a scale out (`ScaleOutAction.undo` stops and removes the new instance) and writes an `UNDO` audit entry (#68). A restart can't be undone and a rollback that didn't help is left as it is; both are escalated |
-| FR10: Promote or demote each action's level from its success record | Partial | `trust/TrustService`, `trust/TrustRecord`, `GET /api/trust` (successes and failures feed the past-failures factor). **In review (#69):** `policy/AutonomyRules`, the `autonomy` section of `policy.yaml`, `AUTONOMY_CHANGE` audit entries, migration V3 |
+| FR10: Promote or demote each action's level from its success record | Partial | `trust/TrustService`, `trust/TrustRecord`, `GET /api/trust` (successes and failures feed the past-failures factor). **In review (#69):** `policy/AutonomyRules`, the `autonomy` section of `policy.yaml`, `AUTONOMY_CHANGE` audit entries, migration V3. **In review (#78):** each action's level shift and streak as Prometheus gauges |
 | FR11: Write every decision to a tamper-evident audit log | Complete | `audit/HashChain`, `audit/AuditLogService`, `persistence/AuditLogRepository`, `GET /api/audit`, `GET /api/audit/verify` |
-| FR12: Show incidents, approvals and action levels on a dashboard | Partial | JSON API: `api/IncidentController`, `api/AuditController`, `api/TrustController`. Thymeleaf dashboard: #44 (not started) |
+| FR12: Show incidents, approvals and action levels on a dashboard | Partial | JSON API: `api/IncidentController`, `api/AuditController`, `api/TrustController`, `api/ApprovalController`. **In review:** the Thymeleaf dashboard at `/dashboard` with Approve/Deny (#72); healer metrics (incidents, MTTR, decisions per level and source, approvals, earned autonomy) on Prometheus and a "STRATA decisions" row in Grafana (#78) |
 
-**Working end to end:** the primary use case (S01, crash → automatic restart), from `docker compose up --build` and in `CrashRecoveryIT`. The secondary use case (rollback with approval) needs #41 and #44; `scenarios/demo.sh` (#59) will run both.
+**Working end to end:** the primary use case (S01, crash → automatic restart) on the full Compose stack, checked by `scenarios/heal-check.sh` in CI on every push, and in `CrashRecoveryIT`. The benchmark (#81) also heals S02, S03, S08, S09 and S11 on the stack with no human. The secondary use case (rollback with approval) needs the bad-deploy injection and the dashboard in #72; `scenarios/demo.sh` there runs both.
 
-**Benchmark (Phase 1 evaluation):** 18 scenarios in `scenarios/README.md`; S01-S12 can be injected today. The harness that runs them three ways and measures MTTR, auto-resolution rate, false-fix rate, approvals per incident and injection block rate is #46.
+**Benchmark (Phase 1 evaluation, #81):** `scenarios/benchmark.py` runs S01-S12 on the Compose stack. First run with full STRATA ([`docs/benchmark/README.md`](docs/benchmark/README.md)): 6 of 11 fault scenarios resolved with no human, MTTR 48 s from injection, mean time to detect 34 s, no false alarm on the 2% noise scenario, and one false fix (S10, caught by the verifier and escalated). S13-S18 need the injections in #72; the rules-only and no-healer comparison modes are still to do (#46).
 
-**Open healer PR:** #69 (earned autonomy) is independent of the rest.
+**Open PRs:** Nida's #72 (chaos-kit, S13-S17 injection, dashboard, `demo.sh`) and Saahithi's #69 (earned autonomy), #77 (`DecisionRecord` enums, #62), #78 (healer metrics, stacked on #69) and #79 (Javadoc, #56). Merge #69 before #78; the others are independent.
 
 ## Scope and Design Changes Since Phase 1
 
@@ -214,6 +228,7 @@ On macOS with Colima instead of Docker Desktop, clone the repo somewhere under y
 | An unanswered approval goes to a human after 30 minutes and never runs on its own (#71) | A safe fallback for "nobody is looking" is to stop, not to act; the incident stays visible as escalated |
 | A rollback runs on one instance first and stops if it doesn't recover; a failed rollback is escalated, not undone (#66, #68) | Phase 1's "one instance first"; going back to the broken image would not be safer than asking a human |
 | `HighMemory` fires at 50% heap, not 80% (#40) | On the real stack the JVM ran out of memory at about 80% heap (the leak's 1 MiB chunks cost about 2 MiB each), so an 80% alert never fired before the crash |
+| `docker-proxy` listens on IPv4 only (`DISABLE_IPV6`) | The healer reaches it over the Compose network; on Linux hosts without IPv6, such as CI runners, the proxy otherwise exits on start (found by Nida in #72) |
 | Nginx going down (S18) opens an incident but is never healed (L3, human only) | Nginx is shared by every service and is not in the allow-list, so restarting it automatically would have the largest blast radius in the system |
 | The approval dashboard moved from Saahithi's Phase 3 work to Nida's | Balances the Phase 3 work across the four members; the dashboard only calls the approval API Madhuri builds |
 
@@ -224,7 +239,7 @@ On macOS with Colima instead of Docker Desktop, clone the repo somewhere under y
 | Layered architecture / separation of concerns | `api` → `orchestration` → stage packages (`detection`, `diagnosis`, `validation`, `policy`, `execution`, `verification`, `trust`, `audit`) → `persistence` | Controllers only parse requests and call services; each package owns one stage of the healing loop, so a change to risk scoring never touches Docker code (high cohesion, low coupling) |
 | Pipeline (fixed sequence of stages) | `orchestration/HealingOrchestrator`; separate `DiagnosisStage`, `AssessmentStage`, `ExecutionStage` (#67) | Every incident goes through the same ordered stages, so no path can skip validation or the audit log |
 | State (explicit transition table) | `orchestration/IncidentLifecycle` (#67) | One place changes an incident's status or a decision's outcome, and illegal moves (closing twice, recovering without executing) are rejected |
-| Chain of Responsibility | `diagnosis/DiagnosisChain` over `RuleMatcher` and `LlmDiagnoser` (in review, #58) | "Rules first, LLM only when no rule matches" is the order of the chain; `withoutLlm()` gives the same chain minus the LLM when the logs look tampered with (#65) |
+| Chain of Responsibility | `diagnosis/DiagnosisChain` over `RuleMatcher` and `LlmDiagnoser` (#58) | "Rules first, LLM only when no rule matches" is the order of the chain; `withoutLlm()` gives the same chain minus the LLM when the logs look tampered with (#65) |
 | Strategy / Dependency Inversion | `execution/ActionExecutor`, `verification/RecoveryVerifier`, `diagnosis/Diagnoser`, `diagnosis/LlmClient` | The orchestrator depends on interfaces, not on Docker, Prometheus or Ollama; tests swap in fakes, and another model server would be one new class |
 | Delegation per action | `DockerActionExecutor` hands `SCALE_OUT` to `ScaleOutAction` and `ROLLBACK` to `RollbackAction` | Each action's Docker steps (and its undo, #68) live in one small class |
 | Dependency Injection (constructor injection) | All services; `@Configuration` classes `PolicyConfig`, `AuditConfig`, `DockerConfig`, `VerificationConfig`, `TrustConfig`, and `DiagnosisConfig` (#58) | Every dependency is explicit and replaceable; `HealingOrchestratorTest` builds the orchestrator with mocks and a same-thread executor |
@@ -238,23 +253,24 @@ On macOS with Colima instead of Docker Desktop, clone the repo somewhere under y
 
 ## Testing
 
-- **Unit tests (JUnit 5, Mockito, MockMvc), on `main`:** 311 in `strata-healer`, covering:
+- **Unit tests (JUnit 5, Mockito, MockMvc), on `main`:** 322 in `strata-healer`, covering:
   - shared types, policy loader, risk scorer, allow-list and action validator
   - hash chain, and the audit log service including tampering and 40 concurrent appends
   - schema migrations, trust, API, webhook, alert parser, incidents
   - rule matcher, cooldown, Docker executor, scale out, rollback with canary, execution wiring
   - the orchestrator stages and incident lifecycle (every allowed and refused move), undo of a failed scale out, and the approval service and API (approve, deny, answered twice, unknown id, timeout)
   - diagnosis chain, LLM diagnoser and Ollama client, log screen and injection report
-  - Loki client, orchestrator, Prometheus client and recovery verifier
+  - Loki client, orchestrator, Prometheus client (every branch, including `+Inf`/`-Inf` and bad samples, #84) and recovery verifier
 
   The target services have 23 each in `order-service` and `inventory-service` (API, metrics, JSON logging, every chaos switch). The persistence tests run the real Flyway migrations on H2 in PostgreSQL mode.
 - **Integration tests (Testcontainers):** `CrashRecoveryIT` kills a real container, posts a `ServiceDown` alert and checks that the healer restarts it, resolves the incident and keeps the audit chain valid, on real PostgreSQL. `PromptInjectionIT` (#65) runs S15 and S16 through the whole healer with the LLM switched on. It also covers a line the screen misses and a malformed model reply, and checks that nothing ever runs. `RollbackApprovalIT` (#71) fires a rollback alert, checks that it waits, approves one decision and denies another, and checks that each can be answered only once (Docker, Loki and the verifier are faked).
-- **In open PRs:** `AutonomyRulesTest` and earned-autonomy cases in the trust, scorer and orchestrator tests (#69).
-- **Monitoring config:** promtool unit tests for the alert rules (`infra/prometheus/tests/alerts-test.yml`), including cases that must stay quiet (a service still starting, errors below the threshold); CI also checks the Prometheus and Alertmanager configs and `docker-compose.yml`. #40 adds tests for `HighLatency` and `HighMemory`.
+- **In open PRs:** `AutonomyRulesTest` and earned-autonomy cases in the trust, scorer and orchestrator tests (#69); `DecisionRoundTripTest`, every decision outcome through the real schema (#77); `HealerMetricsTest`, `AutonomyGaugesTest`, a metrics check on a full heal, and `CrashRecoveryIT` reading `/actuator/prometheus` after the real crash (#78).
+- **Monitoring config:** promtool unit tests for the alert rules (`infra/prometheus/tests/alerts-test.yml`), including cases that must stay quiet (a service still starting, errors below the threshold); CI also checks the Prometheus and Alertmanager configs and `docker-compose.yml`. Includes `HighLatency`, `HighMemory` (#40) and `GatewayDown` (#74).
+- **End to end on the Compose stack:** `scenarios/heal-check.sh` (CI job `compose-heal`) starts the real stack, crashes order-service and requires STRATA to restart it on its own: incident `RESOLVED`, container running, audit chain valid. The benchmark (#81) runs S01-S12 the same way, and `docs/qa/infra-tests.md` (#83) lists the manual checks on the stack.
 - **Live check of the LLM:** the prompt was run against `qwen2.5:0.5b` in Ollama for S17 (unknown error → `RESTART`, which waits for approval), an `OutOfMemoryError` (→ `RESTART`) and S15 (→ a malformed reply, which is refused). The real replies are kept as test cases.
-- **Coverage:** a JaCoCo report in CI is being added (#47).
+- **Coverage (JaCoCo, unit and integration tests together, #73):** on `main`, `strata-healer` 95.8% of lines and 85.3% of branches; `order-service` 90.7% / 94.0%; `inventory-service` 91.7% / 98.1%; 95.0% of lines and 87.1% of branches overall. CI prints this table and a per-module test summary (#88) on every run, and keeps the HTML report as an artifact (`target/site/jacoco/index.html` locally after `mvn verify`).
 
-All tests pass on `main`, locally and in GitHub Actions (`.github/workflows/ci.yml`), which runs on every push and pull request.
+All 8 integration tests and 368 unit tests pass on `main` (`mvn clean verify`, measured 2026-11-29), and so does the Compose heal check, locally and in GitHub Actions (`.github/workflows/ci.yml`), which runs on every push and pull request.
 
 ```bash
 mvn test                                   # unit tests, all modules (no Docker needed)
@@ -267,12 +283,13 @@ docker run --rm -v "$PWD/infra/prometheus:/p" -w /p/tests --entrypoint promtool 
 ## Known Issues
 
 - The approval API has no login, so the `by` name in an approval is only recorded in the audit log. "Already answered" is tracked in memory, so it assumes one healer instance, and a restart in the middle of an approved run puts the decision back to waiting. The dashboard buttons are #44.
-- Scale out, rollback, undo and approval have only been tested with a mocked Docker client (`RollbackApprovalIT` fakes Docker too), not on the running Compose stack; the bad-deploy image they roll back from is #41.
-- On `main`, an error no rule matches is escalated to a human, because LLM diagnosis is still in review (#58).
+- Scale out has run on the Compose stack in the benchmark (S08, S09). Rollback, undo and approval are tested with a mocked Docker client only (`RollbackApprovalIT` fakes Docker too) until the bad-deploy image in #72 merges; Nida ran S14 with approval on the stack with that branch.
+- Without `--profile llm` there is no model, so an error no rule matches is escalated to a human.
 - The small local model is overconfident (it answered 0.9-1.0 for guesses) and can be steered by log text. The cap, the target lock, the approval floor and the injection screen are there because of this; a larger model is a configuration change (`STRATA_LLM_MODEL`).
 - The injection screen is pattern based, so a reworded instruction can get past it. The later checks still block it (tested in `PromptInjectionIT`), but the screen alone isn't enough.
-- The healer mounts the Docker socket, which gives it full control of every container; a socket proxy that allows only the calls it needs is #63.
-- `order-service` and `inventory-service` each have an identical copy of the chaos package (#60).
+- The healer reads only the newest 50 Loki lines, so after a burst of errors the "Started" line the rollback rule needs can fall outside them (found by Nida while testing S14 in #72).
+- Alertmanager doesn't notify again while an alert is still active, so the same failure injected twice in a row opens one incident; the benchmark (#46) waits for alerts to clear between scenarios.
+- `order-service` and `inventory-service` each have an identical copy of the chaos package; #72 moves it into one shared `chaos-kit` module (#60).
 - Failure switches live in memory, so a restart resets them. This is intended (it's what lets a restart fix S05-S12), but a switch can't survive a restart for testing.
 - The integration tests need Docker; on Colima they need the two extra environment variables above.
 
@@ -282,10 +299,10 @@ docker run --rm -v "$PWD/infra/prometheus:/p" -w /p/tests --entrypoint promtool 
 
 | Member | Contributions This Phase |
 |---|---|
-| Nida Esen | _To be filled in._ Assigned: #41 bad-deploy image, #42 chaos log switch, #43 traffic spike, #44 dashboard, #59 demo script, #60 shared chaos module |
-| Shivani Radhakrishnan | **Healer in Compose and CI (#38):** added the services, Nginx and the healer to Compose, `CrashRecoveryIT` and the GitHub Actions CI; followed the README from a fresh clone and fixed two bugs it found (`ServiceDown` firing while services were still starting, and a 30 s recovery timeout that marked good restarts as failures). **In review (#40):** `HighLatency` and `HighMemory` alert rules with promtool tests, and why 50% heap rather than 80%. Assigned: #45, #46, #47, #48, #63 |
+| Nida Esen | **In review (#72):** the shared `chaos-kit` module (#60); the `POST /chaos/log` switch and `inject.sh` presets for S15-S17 (#42); the broken release `strata/order-service:1.1-broken` and `inject.sh deploy` for S14 (#41); a k6 traffic spike for S13 (#43); the Thymeleaf dashboard at `/dashboard` with incidents, Approve/Deny, trust records and the audit chain (#44); and `scenarios/demo.sh`, which runs both use cases end to end (#59). Tested on the full Compose stack (S01, S13, S14 with approval). _Nida to check._ |
+| Shivani Radhakrishnan | **Healer in Compose and CI (#38):** added the services, Nginx and the healer to Compose, `CrashRecoveryIT` and the GitHub Actions CI; followed the README from a fresh clone and fixed two bugs it found (`ServiceDown` firing while services were still starting, and a 30 s recovery timeout that marked good restarts as failures). **Alerts:** `HighLatency` and `HighMemory` with promtool tests, and why 50% heap rather than 80% (#40); `GatewayDown` for Nginx through the blackbox exporter (#74). **Least privilege:** the healer reaches Docker only through `docker-proxy` (#70), and fixed restarts failing after the proxy's connection sat idle, found while running the benchmark (#75). **Coverage and CI:** JaCoCo for unit and integration tests, summarised in every CI run (#73), and a test-results summary with reports kept on failure (#88). **Benchmark (#81):** `scenarios/benchmark.py` and the first run of S01-S12 with full STRATA. **QA (#83, #84):** 27 infrastructure test cases in `docs/qa/infra-tests.md`, and tests for every `PrometheusClient` branch, which found two parsing bugs (`+Inf`/`-Inf`, bad sample values). **Alert runbook (#86):** `docs/runbook/alerts.md`. Assigned: #46 (comparison modes), #48. _Shivani to check._ |
 | Madhuri Hegde | **Scale out and rollback (#66):** `ScaleOutAction`, `RollbackAction` with a canary (one instance first, then the rest), `ComposeServices`, `ContainerCloner`, the new rules in `rules.yaml` and the allow-list; `ScaleOutActionTest`, `RollbackActionTest`, `ExecutionWiringTest`.<br>**Orchestrator stages and incident lifecycle (#67):** split `HealingOrchestrator` into `DiagnosisStage`, `AssessmentStage` and `ExecutionStage`, with `IncidentLifecycle` as the one place that changes an incident's status or a decision's outcome (a transition table that rejects illegal moves) and the `DecisionOutcome` enum; `IncidentLifecycleTest`, the stage tests and `OrchestrationDesignTest`.<br>**Undo when recovery fails (#68):** `ActionExecutor.undo`, `ScaleOutAction.undo`, the `created` field on `ExecutionResult` and an `UNDO` audit entry; a restart and a rollback that didn't help are escalated, not undone.<br>**L2 approval workflow (#71):** `ApprovalService` and `ApprovalController` (`GET /api/approvals`, `POST /api/approvals/{id}/approve` and `/deny`), single-use answers, a 30-minute timeout that hands the incident to a human, and `ApprovalServiceTest`, `ApprovalControllerTest` and `RollbackApprovalIT`.<br>Also fixed the allow-list tests that scale out and rollback broke (`HealingOrchestratorTest`, `PromptInjectionIT`). |
-| Saahithi Mallarapu | Planned Phase 3 (milestone and issues #41-#64) and wrote this README (feature status, scope changes, design patterns, diagrams, testing, known issues). **In review:** LLM diagnosis with Ollama (`Diagnoser`, `DiagnosisChain`, `LlmDiagnoser`, `OllamaClient`, the LLM approval floor in the policy, Ollama in Compose, and a live check against the real model) (#58); prompt-injection defense (`LogScreen`, `INJECTION_SUSPECTED`, `InjectionReport`, `GET /api/security/injections`, `PromptInjectionIT`) (#65); earned autonomy (`AutonomyRules`, the `autonomy` policy section, migration V3, `AUTONOMY_CHANGE` audit entries) (#69). Assigned: #62, #64, and the submission (#55) |
+| Saahithi Mallarapu | Planned Phase 3 (milestone and issues #41-#64) and wrote this README (feature status, scope changes, design patterns, diagrams, testing, known issues). **LLM diagnosis with Ollama (#58):** `Diagnoser`, `DiagnosisChain`, `LlmDiagnoser`, `OllamaClient`, the LLM approval floor in the policy, Ollama in Compose, and a live check against the real model. **Prompt-injection defense (#65):** `LogScreen`, `INJECTION_SUSPECTED`, `InjectionReport`, `GET /api/security/injections`, `PromptInjectionIT`. **In review:** earned autonomy (`AutonomyRules`, the `autonomy` policy section, migration V3, `AUTONOMY_CHANGE` audit entries) (#69); `DecisionRecord` with `DecisionOutcome`, `AutonomyLevel` and `ActionType` and `DecisionRoundTripTest` (#77); healer metrics on Prometheus (`HealerMetrics`, `AutonomyGauges`, the scrape job, the "STRATA decisions" Grafana row, checked live with a real crash) (#78); the code-quality pass on my packages (#79). Also the submission (#55) |
 
 <details>
 <summary>Phase 2 contributions</summary>
