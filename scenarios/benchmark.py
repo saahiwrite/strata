@@ -52,7 +52,12 @@ SCENARIOS = [f"S{i:02d}" for i in range(1, 13)]
 EXPECT_NO_INCIDENT = {"S07"}
 
 COOLDOWN_S = 65          # healer cooldown is 60s per target
-QUIET_AFTER_S = 45       # after injection ends, wait this long with nothing open
+# After injection ends, wait this long with nothing open and no alert pending.
+# It has to be longer than HighErrorRate's 1m rate window plus its 30s `for:`.
+# A fast burst (S06) can hold the error ratio under 20% until the burst leaves
+# the 1m window, so the alert only goes pending about a minute after injection.
+# With 45s, S06 ended as NO_INCIDENT in all 3 runs on 2026-12-02.
+QUIET_AFTER_S = 95
 MAX_SCENARIO_S = 480     # give up on a scenario after this
 POLL_S = 3
 
