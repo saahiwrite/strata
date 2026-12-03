@@ -206,3 +206,156 @@ tests:
       - eval_time: 1m
         alertname: GatewayDown
         exp_alerts: []
+
+  # Edge cases (#82). Each one pins down a boundary of the rules above.
+
+  # ServiceDown: two missed scrapes (30s and 35s) and then back at 40s. Down for
+  # less than the 10s `for:`, so no alert. A short hiccup must not restart a healthy service.
+  - interval: 5s
+    input_series:
+      - series: 'up{job="order-service", instance="order-service:8080", service="order-service", container="strata-order-service-1"}'
+        values: '1 1 1 1 1 1 0 0 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 35s
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 45s
+        alertname: ServiceDown
+        exp_alerts: []
+
+  # ServiceDown clears as soon as the service answers scrapes again,
+  # so Alertmanager sends "resolved" right after a restart.
+  - interval: 5s
+    input_series:
+      - series: 'up{job="order-service", instance="order-service:8080", service="order-service", container="strata-order-service-1"}'
+        values: '1 1 1 1 1 1 0 0 0 0 0 0 1 1 1'
+    alert_rule_test:
+      - eval_time: 50s
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: order-service
+              instance: order-service:8080
+              service: order-service
+              container: strata-order-service-1
+            exp_annotations:
+              summary: "order-service is down"
+              description: "Prometheus could not scrape strata-order-service-1 (order-service:8080) for 10s."
+      - eval_time: 65s
+        alertname: ServiceDown
+        exp_alerts: []
+
+  # ServiceDown stops firing once the service has been down for more than 10 minutes:
+  # the "was up in the last 10m" guard no longer finds an up sample. This is how the
+  # rule works today (see docs/qa/infra-tests.md, QA-INF-36), not something we want.
+  - interval: 5s
+    input_series:
+      - series: 'up{job="order-service", instance="order-service:8080", service="order-service", container="strata-order-service-1"}'
+        values: '1 1 1 1 1 1 0x200'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: order-service
+              instance: order-service:8080
+              service: order-service
+              container: strata-order-service-1
+            exp_annotations:
+              summary: "order-service is down"
+              description: "Prometheus could not scrape strata-order-service-1 (order-service:8080) for 10s."
+      - eval_time: 11m
+        alertname: ServiceDown
+        exp_alerts: []
+
+  # HighErrorRate: exactly 20% 5xx is not above the limit, so no alert.
+  # 25% is, so the other service fires.
+  - interval: 5s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="order-service", service="order-service", container="strata-order-service-1", uri="/orders", status="200"}'
+        values: '0+40x30'
+      - series: 'http_server_requests_seconds_count{job="order-service", service="order-service", container="strata-order-service-1", uri="/orders", status="503"}'
+        values: '0+10x30'
+      - series: 'http_server_requests_seconds_count{job="inventory-service", service="inventory-service", container="strata-inventory-service-1", uri="/inventory", status="200"}'
+        values: '0+30x30'
+      - series: 'http_server_requests_seconds_count{job="inventory-service", service="inventory-service", container="strata-inventory-service-1", uri="/inventory", status="502"}'
+        values: '0+10x30'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: inventory-service
+              container: strata-inventory-service-1
+            exp_annotations:
+              summary: "inventory-service error rate is high"
+              description: "25% of requests to strata-inventory-service-1 returned 5xx over the last minute."
+
+  # HighErrorRate: no requests at all. 0/0 is NaN, so no alert.
+  # 4xx answers are client errors and don't count either.
+  - interval: 5s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="order-service", service="order-service", container="strata-order-service-1", uri="/orders", status="200"}'
+        values: '0x30'
+      - series: 'http_server_requests_seconds_count{job="order-service", service="order-service", container="strata-order-service-1", uri="/orders", status="500"}'
+        values: '0x30'
+      - series: 'http_server_requests_seconds_count{job="inventory-service", service="inventory-service", container="strata-inventory-service-1", uri="/inventory", status="404"}'
+        values: '0+50x30'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  # HighErrorRate: errors stop at 60s. The 1m rate window still holds them for a while,
+  # then the alert clears.
+  - interval: 5s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="order-service", service="order-service", container="strata-order-service-1", uri="/orders", status="200"}'
+        values: '0+25x40'
+      - series: 'http_server_requests_seconds_count{job="order-service", service="order-service", container="strata-order-service-1", uri="/orders", status="500"}'
+        values: '0+25x12 300x28'
+    alert_rule_test:
+      - eval_time: 55s
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: order-service
+              container: strata-order-service-1
+            exp_annotations:
+              summary: "order-service error rate is high"
+              description: "50% of requests to strata-order-service-1 returned 5xx over the last minute."
+      - eval_time: 3m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  # HighMemory: the heap goes back under 50% after a GC before 15s pass. No alert.
+  - interval: 5s
+    input_series:
+      - series: 'jvm_memory_max_bytes{job="order-service", service="order-service", container="strata-order-service-1", area="heap", id="G1 Old Gen"}'
+        values: '536870912x30'
+      - series: 'jvm_memory_used_bytes{job="order-service", service="order-service", container="strata-order-service-1", area="heap", id="G1 Old Gen"}'
+        values: '104857600x5 377487360x2 104857600x20'
+    alert_rule_test:
+      - eval_time: 40s
+        alertname: HighMemory
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: HighMemory
+        exp_alerts: []
+
+  # GatewayDown: probes fail at 30s, 35s and 40s, then pass again. Less than 15s, no alert.
+  - interval: 5s
+    input_series:
+      - series: 'probe_success{job="gateway", instance="http://nginx:8080/nginx-health", service="nginx", container="strata-nginx-1"}'
+        values: '1 1 1 1 1 1 0 0 0 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 40s
+        alertname: GatewayDown
+        exp_alerts: []
+      - eval_time: 50s
+        alertname: GatewayDown
+        exp_alerts: []
