@@ -7,7 +7,7 @@ rules, policy and target services.
 
 Every result below comes from a real run on 2026-11-27, on main at `4d073da`.
 QA-INF-23 and QA-INF-29 to QA-INF-31 were run again on 2026-11-30 for the proxy fix (#89).
-QA-INF-32 and QA-INF-33 were run on 2026-12-01.
+QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02.
 
 ## How we test this part
 
@@ -75,6 +75,29 @@ Run: `promtool test rules infra/prometheus/tests/alerts-test.yml`
 | QA-INF-08 | Nginx probe fails from 30s | FR2 | GatewayDown pending at 40s, firing at 50s. ServiceDown does not fire for the gateway. | As expected | Pass |
 | QA-INF-09 | Gateway never came up | FR2 | No GatewayDown | No alert | Pass |
 | QA-INF-10 | `promtool check config` and `amtool check-config` | FR2 | Both configs valid | "SUCCESS: 5 rules found"; Alertmanager config valid, 1 receiver | Pass |
+| QA-INF-34 | order-service misses 2 scrapes (30s, 35s), back at 40s | FR2 | No ServiceDown (down less than the 10s `for:`) | No alert at 35s or 45s | Pass |
+| QA-INF-35 | order-service down from 30s to 55s, back at 60s | FR2 | ServiceDown firing at 50s, gone at 65s so Alertmanager sends "resolved" | As expected | Pass |
+| QA-INF-36 | order-service down for more than 10 minutes | FR2 | Documents current behaviour: firing at 9m, gone at 11m because the 10m "was up" guard no longer finds an up sample | As expected. See note below the table | Pass (limitation) |
+| QA-INF-37 | order-service at exactly 20% 5xx, inventory-service at 25% (502s) | FR2 | Only inventory-service fires (the rule is `> 0.2`, not `>=`) | As expected, "25% of requests" | Pass |
+| QA-INF-38 | No requests at all on order-service; inventory-service gets only 404s | FR2 | No HighErrorRate (0/0 is NaN; 4xx are not server errors) | No alert | Pass |
+| QA-INF-39 | order-service at 50% 5xx, errors stop at 60s | FR2 | Firing at 55s, gone by 3m once the 1m rate window is clean | As expected | Pass |
+| QA-INF-40 | order-service heap at ~70% for 10s, then back to ~20% after a GC | FR2 | No HighMemory (above 50% for less than 15s) | No alert at 40s or 2m | Pass |
+| QA-INF-41 | Gateway probe fails at 30s, 35s and 40s, passes at 45s | FR2 | No GatewayDown (less than 15s) | No alert at 40s or 50s | Pass |
+
+To check that QA-INF-34 to QA-INF-41 really test the boundaries, each rule was
+loosened on purpose in a copy of `alerts.yml` and the tests run against it:
+`>= 0.2` instead of `> 0.2`, ServiceDown `for: 5s`, GatewayDown and HighMemory
+`for: 10s`, a 30m guard instead of 10m, and counting 4xx as errors. Every change
+made at least one of the new tests fail. A test for heap pools that all report
+max -1 was dropped, because it passed with or without the `> 0` filter, so it
+proved nothing.
+
+Note on QA-INF-36: ServiceDown only fires for a service that was up in the last
+10 minutes, so the alert clears by itself after a service has been down that
+long. The healer acts within the first minute, so this only matters when a
+human has to fix it (escalated incident, or the healer is stopped). Alertmanager
+then sends "resolved" even though the service is still down. The runbook says
+this. We kept the rule as it is: it is what stops alerts during startup.
 
 ### Verifier and Docker client (JUnit)
 
@@ -162,12 +185,14 @@ D-4 fix added a few). Writing them also found D-4.
 
 ## Summary
 
-26 of 27 checks pass. The alerts fire at the thresholds and times we designed
+All 41 checks pass now. On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
 and stay quiet while a service or the gateway is still starting. The verifier only
 reports recovery after 3 healthy checks in a row. On the live stack a crashed
 service went from `docker stop` to verified recovery in about 36s. The one failure
-(D-1) is a proxy rule that is looser than we wrote down. It can't run a command,
-but it should still be closed.
+(D-1) was a proxy rule that was looser than we wrote down. It couldn't run a
+command, and it was fixed in #89. The edge-case alert tests (QA-INF-34 to
+QA-INF-41) found no bug, but they showed that ServiceDown clears after 10 minutes
+down (QA-INF-36).
 
 Limits: alert timing depends on the 5s scrape interval, so live numbers vary by a
 few seconds between runs. The live checks above were run once; repeated runs are

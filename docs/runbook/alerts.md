@@ -58,6 +58,11 @@ crash loop, scenario S04) or the restart didn't bring the service back in time.
 **False alarms:** a service that is still starting does not fire this alert. That
 is what the `max_over_time(...[10m]) == 1` part is for.
 
+**Clears by itself after 10 minutes:** the same guard means that once a service has
+been down for more than 10 minutes, the alert goes away and Alertmanager sends
+"resolved", even though the service is still down. Don't read that as fixed.
+Check `docker compose ps` (tested in `alerts-test.yml`, QA-INF-36).
+
 ## HighErrorRate (warning)
 
 **Means:** more than 20% of requests to a service returned 5xx over the last
