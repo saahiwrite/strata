@@ -7,7 +7,7 @@ rules, policy and target services.
 
 Every result below comes from a real run on 2026-11-27, on main at `4d073da`.
 QA-INF-23 and QA-INF-29 to QA-INF-31 were run again on 2026-11-30 for the proxy fix (#89).
-QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04.
+QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04. QA-INF-43 to QA-INF-46 were run on 2026-12-04, on main at `4c4b97e`.
 
 ## How we test this part
 
@@ -133,6 +133,29 @@ the same network the healer uses.
 | QA-INF-30 | Scale out and rollback calls through the proxy on a real throwaway container (#89) | FR7 | create 201, start 204, inspect 200, network connect and disconnect 200, restart 204, stop 204, remove 204; exec on it 403 | All as expected, container gone afterwards | Pass |
 | QA-INF-31 | S01 on the stack with the new proxy rules (#89) | FR7, FR9 | Healer restarts order-service through the proxy, verifier confirms | Running again 20s after the crash, verifier "recovered (3 healthy checks in a row)" 12s after the restart, no 403 in the healer log | Pass |
 
+#### Live alert timing (2026-12-04)
+
+QA-INF-24 timed ServiceDown on the stack. These four do the same for the other
+alerts, which until now only had promtool tests. A script polled Prometheus
+(`/api/v1/alerts`) and Alertmanager (`/api/v2/alerts`) every 0.5s from the moment
+of injection. For the error and latency cases it first sent 4 requests a second
+through Nginx for 70s, so the 1m rate window was full of normal traffic, and kept
+that traffic going. The healer was running, so the last column also says what it did.
+
+| ID | Test | Req | Expected | Observed | Status |
+|---|---|---|---|---|---|
+| QA-INF-43 | HighErrorRate: `inject.sh error order-service 0.5` with steady traffic | FR2 | Pending once the 1m error ratio passes 20%, firing 30s later, in Alertmanager at the same time. Clears after reset once the bad minute leaves the window | Pending 21s, firing 51s (value 49%), in Alertmanager on the same poll. Cleared 34s after reset. Healer: ESCALATED (no rule acts on errors, as in S05) | Pass |
+| QA-INF-44 | HighLatency: `inject.sh slow order-service 2000` with steady traffic | FR2 | Pending once p95 passes 1s, firing 30s later | Pending 10s, firing 40s (p95 2.1s), in Alertmanager on the same poll. Cleared 60s after reset (the full 1m window). Healer: scale out, RESOLVED | Pass |
+| QA-INF-45 | HighMemory: `inject.sh memory inventory-service 5 256` | FR2 | Pending once heap passes 50%, firing 15s later | Pending 40s, firing 55s (heap 74%), in Alertmanager on the same poll. Cleared 9s after reset. Healer: ESCALATED (as in S12) | Pass |
+| QA-INF-46 | GatewayDown: `docker stop strata-nginx-1`, then start it | FR2 | Pending at the next failed probe, firing 15s later. STRATA opens an incident but does not touch Nginx | Pending 5s, firing 20s, in Alertmanager on the same poll. Cleared 5s after `docker start`. Healer: ESCALATED with no action, so it left Nginx alone | Pass |
+
+In all four the time from pending to firing matched the rule's `for:` exactly
+(30s, 30s, 15s, 15s), and Alertmanager had the alert within the same 0.5s poll.
+Each alert opened exactly one incident. The slowest part is always the 1m
+`rate()` window: HighLatency took a full minute to clear after the reset.
+GatewayDown is the first live test of S18's alert; the S18 benchmark run still
+waits on #72.
+
 ### CI
 
 | ID | Test | Req | Expected | Observed | Status |
@@ -186,14 +209,15 @@ D-4 fix added a few). Writing them also found D-4.
 
 ## Summary
 
-All 42 checks pass now. On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
+All 46 checks pass now. On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
 and stay quiet while a service or the gateway is still starting. The verifier only
 reports recovery after 3 healthy checks in a row. On the live stack a crashed
 service went from `docker stop` to verified recovery in about 36s. The one failure
 (D-1) was a proxy rule that was looser than we wrote down. It couldn't run a
 command, and it was fixed in #89. The edge-case alert tests (QA-INF-34 to
 QA-INF-41) found no bug, but they showed that ServiceDown clears after 10 minutes
-down (QA-INF-36).
+down (QA-INF-36). On the live stack every alert went from pending to firing in
+exactly its `for:` time and reached Alertmanager right away (QA-INF-43 to QA-INF-46).
 
 Limits: alert timing depends on the 5s scrape interval, so live numbers vary by a
 few seconds between runs. The live checks above were run once; repeated runs are
