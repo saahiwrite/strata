@@ -204,8 +204,38 @@ class PrometheusRecoveryVerifierTest {
         FakePrometheus prometheus = new FakePrometheus();
 
         assertThrows(IllegalArgumentException.class, () -> new PrometheusRecoveryVerifier(prometheus, Duration.ZERO, 3, 0.2));
+        assertThrows(IllegalArgumentException.class, () -> new PrometheusRecoveryVerifier(prometheus, Duration.ofSeconds(-2), 3, 0.2));
+        assertThrows(IllegalArgumentException.class, () -> new PrometheusRecoveryVerifier(prometheus, POLL, 3, -0.1));
+        assertThrows(NullPointerException.class, () -> new PrometheusRecoveryVerifier(null, POLL, 3, 0.2));
         assertThrows(IllegalArgumentException.class, () -> new PrometheusRecoveryVerifier(prometheus, POLL, 0, 0.2));
         assertThrows(IllegalArgumentException.class, () -> new PrometheusRecoveryVerifier(prometheus, POLL, 3, 1.5));
         assertThrows(IllegalArgumentException.class, () -> new PrometheusRecoveryVerifier(prometheus, POLL, 3, Double.NaN));
+    }
+
+    @Test
+    void timeoutShorterThanOnePollStillChecksOnce() {
+        // A 1s timeout with a 2s poll: one check, no sleep, then give up.
+        FakePrometheus down = new FakePrometheus().up(0).up(1).errors(0.0);
+        assertFalse(verifier(down).verify("order-service", Duration.ofSeconds(1)));
+        assertEquals(0, time.sleeps);
+        assertEquals(1, down.queries.size());
+
+        // Same timeout, but one healthy check is enough: recovered on the first look.
+        FakePrometheus up = new FakePrometheus().up(1).errors(0.0);
+        assertTrue(new PrometheusRecoveryVerifier(up, POLL, 1, 0.2, time.clock(), time::sleep)
+                .verify("order-service", Duration.ZERO));
+        assertEquals(0, time.sleeps);
+    }
+
+    @Test
+    void defaultConstructorSleepsBetweenChecks() {
+        // The public constructor uses the real clock and Thread.sleep. Keep the poll tiny.
+        FakePrometheus prometheus = new FakePrometheus().up(1).errors(0.0).up(1).errors(0.0);
+        PrometheusRecoveryVerifier verifier = new PrometheusRecoveryVerifier(prometheus, Duration.ofMillis(5), 2, 0.2);
+
+        long start = System.nanoTime();
+        assertTrue(verifier.verify("order-service", Duration.ofSeconds(5)));
+        assertTrue(Duration.ofNanos(System.nanoTime() - start).toMillis() >= 5);
+        assertEquals(4, prometheus.queries.size());
     }
 }

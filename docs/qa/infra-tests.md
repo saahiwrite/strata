@@ -7,7 +7,7 @@ rules, policy and target services.
 
 Every result below comes from a real run on 2026-11-27, on main at `4d073da`.
 QA-INF-23 and QA-INF-29 to QA-INF-31 were run again on 2026-11-30 for the proxy fix (#89).
-QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02.
+QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04.
 
 ## How we test this part
 
@@ -106,8 +106,9 @@ Run: `mvn -B verify` (all modules). Counts are per test class.
 | ID | Test | Req | Expected | Observed | Status |
 |---|---|---|---|---|---|
 | QA-INF-11 | `PrometheusClientTest` (14 tests): vector result, empty result, NaN, +Inf/-Inf, bad query, HTTP 500, non-vector result, empty body, error status with and without an `error` field, missing status, missing or non-numeric value, Prometheus unreachable | FR9 | Values parsed; every error becomes a `PrometheusException` with Prometheus's message | 14/14 pass (after the D-4 fix) | Pass |
-| QA-INF-12 | `PrometheusRecoveryVerifierTest` (12 tests): 3 healthy checks in a row = recovered; still down until timeout = not recovered; one bad check resets the count; error rate above the limit is unhealthy; no traffic counts as no errors; every instance must be up; no `up` series is unhealthy | FR9 | Verdicts as listed | 12/12 pass | Pass |
-| QA-INF-13 | Same class: Prometheus error keeps trying; queries use the `service` label and skip actuator/chaos; service names with quotes or braces are rejected (PromQL injection); interrupt stops waiting; bad settings rejected | FR4, FR9 | As listed | Included in the 12 above, all pass | Pass |
+| QA-INF-12 | `PrometheusRecoveryVerifierTest` (14 tests): 3 healthy checks in a row = recovered; still down until timeout = not recovered; one bad check resets the count; error rate above the limit is unhealthy; no traffic counts as no errors; every instance must be up; no `up` series is unhealthy | FR9 | Verdicts as listed | 14/14 pass | Pass |
+| QA-INF-13 | Same class: Prometheus error keeps trying; queries use the `service` label and skip actuator/chaos; service names with quotes or braces are rejected (PromQL injection); interrupt stops waiting; bad settings rejected | FR4, FR9 | As listed | Included in the 14 above, all pass | Pass |
+| QA-INF-42 | Same class: timeout shorter than one poll still does one check and no sleep; zero timeout with 1 required check recovers on the first look; negative poll interval, negative max error rate and a null client are rejected; the public constructor really sleeps between checks | FR9 | As listed | All pass; verifier now 52/52 lines and 32/32 branches | Pass |
 | QA-INF-14 | `VerificationConfigTest` (2 tests): default wiring; a bad setting stops startup | FR9 | Verifier built with defaults; a max error rate of 2 fails startup | 2/2 pass | Pass |
 | QA-INF-15 | `FreshConnectionDockerHttpClientTest` (4 tests): every request sends `Connection: close`; other headers and body kept; hijacked streams left alone; close closes the real client | FR7 | As listed | 4/4 pass | Pass |
 | QA-INF-16 | `CrashRecoveryIT` (Testcontainers): crash a real service container, healer restarts it, verifier confirms | FR7, FR9 | Incident resolved as recovered | 1/1 pass, 10.7s | Pass |
@@ -173,7 +174,7 @@ Classes in this area:
 
 | Class | Lines | Branches |
 |---|---|---|
-| PrometheusRecoveryVerifier | 51/52 | 30/32 |
+| PrometheusRecoveryVerifier | 52/52 | 32/32 |
 | PrometheusClient | 35/35 | 13/13 |
 | FreshConnectionDockerHttpClient | 8/8 | 2/2 |
 | VerificationConfig, PrometheusException, Sample | 10/10 | none |
@@ -185,7 +186,7 @@ D-4 fix added a few). Writing them also found D-4.
 
 ## Summary
 
-All 41 checks pass now. On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
+All 42 checks pass now. On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
 and stay quiet while a service or the gateway is still starting. The verifier only
 reports recovery after 3 healthy checks in a row. On the live stack a crashed
 service went from `docker stop` to verified recovery in about 36s. The one failure
