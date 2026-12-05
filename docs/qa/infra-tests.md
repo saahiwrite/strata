@@ -7,7 +7,7 @@ rules, policy and target services.
 
 Every result below comes from a real run on 2026-11-27, on main at `4d073da`.
 QA-INF-23 and QA-INF-29 to QA-INF-31 were run again on 2026-11-30 for the proxy fix (#89).
-QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04. QA-INF-43 to QA-INF-46 were run on 2026-12-04, on main at `4c4b97e`.
+QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04. QA-INF-43 to QA-INF-46 were run on 2026-12-04, on main at `4c4b97e`. QA-INF-47 and QA-INF-48 were run on 2026-12-05, on main at `9dab100`.
 
 ## How we test this part
 
@@ -166,6 +166,8 @@ waits on #72.
 | QA-INF-28 | Test results summary script (#87) | NFR (tests) | Table per module and kind, failing tests listed, exit 1 on failure | 376 tests (322 unit + 8 IT in strata-healer, 23 + 23 in the target services), 0 failed. A fake report with 1 failure and 1 error listed both by name and exited 1 | Pass |
 | QA-INF-32 | Loki, Promtail and blackbox config checks (`-verify-config`, `-check-syntax`, `--config.check`), added to the infra job | FR3, FR1 | Our 3 configs pass. A broken copy of each fails: Loki schema `v99`, an unknown key in a Promtail scrape config, `timout` in a blackbox module | All 3 pass. All 3 broken copies exit 1 with the bad line named | Pass |
 | QA-INF-33 | Grafana dashboard check (`.github/scripts/check_grafana_dashboards.py`) plus `promtool check rules` on the dashboard's Prometheus queries | FR12 | main's dashboard passes. A broken copy fails on a repeated panel id, an unknown datasource uid, bad PromQL and a file that is not JSON | main: 6 panels, 6 queries parsed, pass. All 4 broken cases reported. The #64 dashboard (open PR, 13 panels, 17 queries) also passes | Pass |
+| QA-INF-47 | Alerts, runbook and healer rules agree (`.github/scripts/check_alert_runbook.py`), added to the infra job | FR2, FR3 | Every alert has a severity, summary and description and a runbook section with the same severity. Every healer rule matches a real alert and is in the runbook. A broken copy fails for: an alert renamed in alerts.yml only, a runbook severity changed, a new healer rule for HighMemory, a missing summary, a renamed rule id | main: 5 alerts, 4 healer rules, pass. All 5 broken copies exit 1 and name the problem (the new HighMemory rule also trips the runbook's "there is no rule for HighMemory") | Pass |
+| QA-INF-48 | Every alert routes to the healer (`amtool config routes test --verify.receivers=strata-healer`), added to the infra job | FR2 | All 5 alert names resolve to the `strata-healer` receiver. Asking for a receiver that doesn't exist fails | All 5 print `strata-healer`, exit 0. With `--verify.receivers=nobody` it exits 1 | Pass |
 
 ## Defects
 
@@ -209,7 +211,7 @@ D-4 fix added a few). Writing them also found D-4.
 
 ## Summary
 
-All 46 checks pass now. On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
+All 48 checks pass now. On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
 and stay quiet while a service or the gateway is still starting. The verifier only
 reports recovery after 3 healthy checks in a row. On the live stack a crashed
 service went from `docker stop` to verified recovery in about 36s. The one failure
@@ -218,6 +220,10 @@ command, and it was fixed in #89. The edge-case alert tests (QA-INF-34 to
 QA-INF-41) found no bug, but they showed that ServiceDown clears after 10 minutes
 down (QA-INF-36). On the live stack every alert went from pending to firing in
 exactly its `for:` time and reached Alertmanager right away (QA-INF-43 to QA-INF-46).
+
+The last two checks (QA-INF-47, QA-INF-48) found no bug on main. They are there
+because the alert names are written in three files owned by different people, and
+a rename in one used to pass CI while the healer silently stopped acting on it.
 
 Limits: alert timing depends on the 5s scrape interval, so live numbers vary by a
 few seconds between runs. The live checks above were run once; repeated runs are
