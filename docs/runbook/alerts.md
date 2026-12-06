@@ -25,7 +25,9 @@ The incident's `audit` list tells you why STRATA did what it did. The
 `INCIDENT_CLOSED` gives the reason it closed.
 
 How long things take: Alertmanager waits `group_wait: 5s` before it sends an
-alert, and it sends it again every 5 minutes while the alert is still firing.
+alert. While the alert is still firing it sends it again 5m to 5m30s later
+(`repeat_interval: 5m`, checked on the 30s `group_interval` ticks; 5m30s
+measured in QA-INF-52). A resolved alert reaches the healer within 30s.
 The healer won't restart the same container twice within 60s (cooldown).
 
 ## ServiceDown (critical)

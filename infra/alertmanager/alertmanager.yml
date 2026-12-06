@@ -6,6 +6,8 @@ route:
   group_wait: 5s
   group_interval: 30s
   # Re-send a still-firing alert after 5m, so a fix that didn't work gets another look.
+  # It is only checked on group_interval ticks, so in practice it comes 5m-5m30s later
+  # (5m30s measured, QA-INF-52 in docs/qa/infra-tests.md).
   repeat_interval: 5m
 
 receivers:
