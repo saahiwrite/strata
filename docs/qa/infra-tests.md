@@ -7,7 +7,7 @@ rules, policy and target services.
 
 Every result below comes from a real run on 2026-11-27, on main at `4d073da`.
 QA-INF-23 and QA-INF-29 to QA-INF-31 were run again on 2026-11-30 for the proxy fix (#89).
-QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04. QA-INF-43 to QA-INF-46 were run on 2026-12-04, on main at `4c4b97e`. QA-INF-47 and QA-INF-48 were run on 2026-12-05, on main at `9dab100`.
+QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04. QA-INF-43 to QA-INF-46 were run on 2026-12-04, on main at `4c4b97e`. QA-INF-47 and QA-INF-48 were run on 2026-12-05, on main at `9dab100`. QA-INF-49 to QA-INF-54 were run on 2026-12-06, on main at `fb1abcf`.
 
 ## How we test this part
 
@@ -37,8 +37,9 @@ Not tested here:
 - Grafana panel contents. We check the dashboard is provisioned and that every
   query parses (QA-INF-33), not that each panel shows the right numbers.
   The healer metrics row (#64) is not merged yet.
-- Alertmanager grouping and repeat timing. There is one webhook receiver and the
-  healer deduplicates incidents itself.
+- What the healer does with a repeated or resolved notification. QA-INF-49 to
+  QA-INF-54 check what Alertmanager sends and when; the healer's handling of it
+  is in the healer section.
 - Load and long-running tests. The benchmark (#46, `docs/benchmark/`) covers repeated runs.
 
 ## Environment
@@ -156,6 +157,34 @@ Each alert opened exactly one incident. The slowest part is always the 1m
 GatewayDown is the first live test of S18's alert; the S18 benchmark run still
 waits on #72.
 
+#### Alertmanager delivery to the healer (2026-12-06)
+
+promtool tests the rules and amtool tests the routes (QA-INF-48), but neither shows
+what reaches the healer's webhook and when. `infra/alertmanager/tests/notify_check.py`
+runs the real `alertmanager.yml` in a container, points `strata-healer:9000` at a
+small fake healer on the host, pushes alerts to `/api/v2/alerts` the way Prometheus
+does (refreshed every 15s), and records every webhook call. Alerts used:
+ServiceDown on order-service and inventory-service, HighLatency on order-service,
+then a second order-service instance (a scaled-out replica) going down 20s later.
+
+| ID | Test | Req | Expected | Observed | Status |
+|---|---|---|---|---|---|
+| QA-INF-49 | First notification of a new group | FR2 | Sent after `group_wait` (5s) | All 3 groups sent at 5.0s | Pass |
+| QA-INF-50 | Grouping by `[alertname, service]` | FR2 | 3 alerts with different alertname or service go out as 3 calls, 1 alert each, so the healer gets one alert per service | 3 calls, 1 alert each. ServiceDown and HighLatency on order-service were separate calls | Pass |
+| QA-INF-51 | A new alert joins a group that was already sent | FR2 | Sent at the next `group_interval` tick (30s after the group's first call), with both alerts | Sent 10.0s after it joined, 30.0s after the first call, 2 alerts in the call | Pass |
+| QA-INF-52 | A group stays firing with no change | FR2, FR9 | Sent again after `repeat_interval` (5m), so a fix that didn't work gets another look | Sent again 329.9s after the first call, status firing. Both other groups also repeated at 330s | Pass |
+| QA-INF-53 | An alert resolves | FR2, FR9 | `send_resolved: true`: the healer gets a call with status `resolved` within one `group_interval` | Sent 29.7s after the resolve, status `resolved` on the call and the alert | Pass |
+| QA-INF-54 | Webhook path | FR2 | Every call goes to `/api/alerts` | 8 calls in 366s, all to `/api/alerts`, all answered 200 | Pass |
+
+The repeat came at 5m30s, not 5m. Alertmanager only checks `repeat_interval` on a
+`group_interval` tick, and at the 300s tick slightly less than 300s had passed, so it
+waited for the 330s tick. So a still-firing alert reaches the healer again 5m to
+5m30s after the last call, not exactly 5m. The runbook said "every 5 minutes"; it
+and the comment in `alertmanager.yml` now give 5m to 5m30s. Resolved calls can also take up to 30s for the same reason.
+
+A first try of the script was thrown away because the Mac went to sleep during
+the 5 minute wait and the timers stopped. The run above used `caffeinate -i`.
+
 ### CI
 
 | ID | Test | Req | Expected | Observed | Status |
@@ -211,7 +240,7 @@ D-4 fix added a few). Writing them also found D-4.
 
 ## Summary
 
-All 48 checks pass now. On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
+All 54 checks pass now. On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
 and stay quiet while a service or the gateway is still starting. The verifier only
 reports recovery after 3 healthy checks in a row. On the live stack a crashed
 service went from `docker stop` to verified recovery in about 36s. The one failure
@@ -221,7 +250,11 @@ QA-INF-41) found no bug, but they showed that ServiceDown clears after 10 minute
 down (QA-INF-36). On the live stack every alert went from pending to firing in
 exactly its `for:` time and reached Alertmanager right away (QA-INF-43 to QA-INF-46).
 
-The last two checks (QA-INF-47, QA-INF-48) found no bug on main. They are there
+QA-INF-49 to QA-INF-54 showed that Alertmanager sends the healer one alert per
+service, a resolved call within 30s, and a repeat after 5m30s (not 5m) while an
+alert stays firing.
+
+QA-INF-47 and QA-INF-48 found no bug on main. They are there
 because the alert names are written in three files owned by different people, and
 a rename in one used to pass CI while the healer silently stopped acting on it.
 
