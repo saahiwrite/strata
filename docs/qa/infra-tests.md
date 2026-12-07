@@ -7,7 +7,7 @@ rules, policy and target services.
 
 Every result below comes from a real run on 2026-11-27, on main at `4d073da`.
 QA-INF-23 and QA-INF-29 to QA-INF-31 were run again on 2026-11-30 for the proxy fix (#89).
-QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04. QA-INF-43 to QA-INF-46 were run on 2026-12-04, on main at `4c4b97e`. QA-INF-47 and QA-INF-48 were run on 2026-12-05, on main at `9dab100`. QA-INF-49 to QA-INF-54 were run on 2026-12-06, on main at `fb1abcf`.
+QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04. QA-INF-43 to QA-INF-46 were run on 2026-12-04, on main at `4c4b97e`. QA-INF-47 and QA-INF-48 were run on 2026-12-05, on main at `9dab100`. QA-INF-49 to QA-INF-54 were run on 2026-12-06, on main at `fb1abcf`. QA-INF-55 and QA-INF-56 were run on 2026-12-07, on main at `2bc835b` plus the #102 fix.
 
 ## How we test this part
 
@@ -33,7 +33,8 @@ GatewayDown), Prometheus and Alertmanager config, `PrometheusClient`,
 the docker-proxy allow list, Loki log intake, Grafana provisioning, CI jobs.
 
 Not tested here:
-- Promtail parsing of every log field. We only check that logs from every container arrive.
+- Promtail parsing of every log field. We check that logs from every container arrive
+  (QA-INF-19) and that the `level` label is set right (QA-INF-55, QA-INF-56), nothing else.
 - Grafana panel contents. We check the dashboard is provisioned and that every
   query parses (QA-INF-33), not that each panel shows the right numbers.
   The healer metrics row (#64) is not merged yet.
@@ -125,6 +126,7 @@ the same network the healer uses.
 | QA-INF-17 | Prometheus targets after a cold start | FR1 | prometheus, order-service, inventory-service and gateway all `up` | All 4 up; 139s from `compose up` (includes image build) | Pass |
 | QA-INF-18 | Rules loaded in the running Prometheus | FR2 | 5 rules | ServiceDown, HighErrorRate, HighLatency, HighMemory, GatewayDown | Pass |
 | QA-INF-19 | Logs from every container reach Loki | FR3 | Every container shows up as a `container` label | 12 of 12 containers listed | Pass |
+| QA-INF-56 | `level` label in Loki per service (`/loki/api/v1/label/level/values`) | FR3 | Every service that logs a level has a `level` label | Before the fix: order-service ERROR/INFO/WARN, inventory-service INFO/WARN, strata-healer none (D-5). After recreating Promtail and restarting the healer: strata-healer INFO (38 lines in 10 min with a level, the banner without) | Pass |
 | QA-INF-20 | Grafana up with the dashboard provisioned | FR12 | `/api/health` ok, "STRATA target services" dashboard present | database ok, Grafana 12.0.0, dashboard in the STRATA folder | Pass |
 | QA-INF-21 | Proxy allows what the healer needs | FR7 | `GET /containers/json` = 200 | 200 | Pass |
 | QA-INF-22 | Proxy blocks the rest | FR4 | 403 for `/images/json`, `/v1.43/images/json`, `/volumes`, `/info`, `/events`, `POST /build`, `POST /exec/{id}/start`, `GET /exec/{id}/json` | All 403 | Pass |
@@ -197,6 +199,7 @@ the 5 minute wait and the timers stopped. The run above used `caffeinate -i`.
 | QA-INF-33 | Grafana dashboard check (`.github/scripts/check_grafana_dashboards.py`) plus `promtool check rules` on the dashboard's Prometheus queries | FR12 | main's dashboard passes. A broken copy fails on a repeated panel id, an unknown datasource uid, bad PromQL and a file that is not JSON | main: 6 panels, 6 queries parsed, pass. All 4 broken cases reported. The #64 dashboard (open PR, 13 panels, 17 queries) also passes | Pass |
 | QA-INF-47 | Alerts, runbook and healer rules agree (`.github/scripts/check_alert_runbook.py`), added to the infra job | FR2, FR3 | Every alert has a severity, summary and description and a runbook section with the same severity. Every healer rule matches a real alert and is in the runbook. A broken copy fails for: an alert renamed in alerts.yml only, a runbook severity changed, a new healer rule for HighMemory, a missing summary, a renamed rule id | main: 5 alerts, 4 healer rules, pass. All 5 broken copies exit 1 and name the problem (the new HighMemory rule also trips the runbook's "there is no rule for HighMemory") | Pass |
 | QA-INF-48 | Every alert routes to the healer (`amtool config routes test --verify.receivers=strata-healer`), added to the infra job | FR2 | All 5 alert names resolve to the `strata-healer` receiver. Asking for a receiver that doesn't exist fails | All 5 print `strata-healer`, exit 0. With `--verify.receivers=nobody` it exits 1 | Pass |
+| QA-INF-55 | Promtail pipeline check (`.github/scripts/check_promtail_pipeline.py`), added to the infra job. Runs the real `pipeline_stages` from `promtail.yml` with `promtail --stdin --dry-run` on 11 sample lines | FR3 | JSON lines from the target services and plain lines from the healer get the right `level`. Banner and stack trace lines, and lines from other services, get none. No line is changed | With the #102 fix: 11 of 11, 15 runs in a row, about 1.4s per run. Old config: 8 of 11, the 3 healer lines had no level (D-5) | Pass |
 
 ## Defects
 
@@ -206,6 +209,7 @@ the 5 minute wait and the timers stopped. The run above used `caffeinate -i`.
 | D-2 | Live run (#75) | The first restart in almost every incident failed with `NoHttpResponseException`: the proxy closes idle keep-alive connections after 10s and the pooled client reused a dead one. | Fixed in #75 (`FreshConnectionDockerHttpClient`), covered by QA-INF-15 and QA-INF-24. |
 | D-3 | Live run (#40) | HighMemory at 80% never fired: the JVM hit OutOfMemoryError at about 80% heap with the `/chaos/memory` leak. | Fixed in #40, threshold now 50%, covered by QA-INF-07. |
 | D-4 | QA-INF-11 | `PrometheusClient` used `Double.parseDouble` on sample values. Java reads `NaN` but not Prometheus's `+Inf` / `-Inf`, and a missing or bad value threw `NumberFormatException`. The verifier only catches `PrometheusException`, so one bad sample would escape the recovery check instead of counting as "not recovered yet". | Fixed: `+Inf`/`-Inf` parsed, bad values wrapped in `PrometheusException`. Covered by QA-INF-11. |
+| D-5 | QA-INF-56 | Promtail set no `level` label on the healer's logs. The pipeline used a JSON stage for the healer too, but the healer logs Spring Boot's plain text format, not JSON, so `{service="strata-healer", level="ERROR"}` never matched anything. | Fixed in #102: a regex stage reads the level from the healer's plain format. Covered by QA-INF-55 in CI and QA-INF-56 live. |
 
 Known limitation, not a test failure: the proxy has to allow `POST /containers/create`
 and start for scale out and rollback. It can't check what is inside the create
@@ -240,7 +244,7 @@ D-4 fix added a few). Writing them also found D-4.
 
 ## Summary
 
-All 54 checks pass now. On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
+All 56 checks pass now. On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
 and stay quiet while a service or the gateway is still starting. The verifier only
 reports recovery after 3 healthy checks in a row. On the live stack a crashed
 service went from `docker stop` to verified recovery in about 36s. The one failure
@@ -253,6 +257,10 @@ exactly its `for:` time and reached Alertmanager right away (QA-INF-43 to QA-INF
 QA-INF-49 to QA-INF-54 showed that Alertmanager sends the healer one alert per
 service, a resolved call within 30s, and a repeat after 5m30s (not 5m) while an
 alert stays firing.
+
+QA-INF-55 and QA-INF-56 found D-5: healer logs in Loki had no `level` label. The
+config check (QA-INF-32) passed the whole time, because the config was valid. It just
+didn't do what we meant for one service.
 
 QA-INF-47 and QA-INF-48 found no bug on main. They are there
 because the alert names are written in three files owned by different people, and

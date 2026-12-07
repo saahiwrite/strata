@@ -28,13 +28,23 @@ scrape_configs:
       - source_labels: [__meta_docker_container_label_com_docker_compose_service]
         target_label: service
     pipeline_stages:
-      # The target services log JSON (Logback). Pull out the level so logs can be
-      # filtered by {level="ERROR"}. Lines that aren't JSON pass through unchanged.
+      # order-service and inventory-service log JSON (Logback). Pull out the level so
+      # logs can be filtered by {level="ERROR"}. Lines that aren't JSON pass through unchanged.
       - match:
-          selector: '{service=~"order-service|inventory-service|strata-healer"}'
+          selector: '{service=~"order-service|inventory-service"}'
           stages:
             - json:
                 expressions:
                   level: level
+            - labels:
+                level:
+      # The healer logs Spring Boot's plain format, not JSON:
+      #   2026-12-07T22:14:12.724Z  INFO 1 --- [strata-healer] [main] ...
+      # The level is the second field. Banner and stack trace lines get no level.
+      - match:
+          selector: '{service="strata-healer"}'
+          stages:
+            - regex:
+                expression: '^\S+\s+(?P<level>TRACE|DEBUG|INFO|WARN|ERROR)\s'
             - labels:
                 level:
