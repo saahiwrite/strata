@@ -93,6 +93,11 @@ jobs:
           docker run --rm -v "$PWD/infra/promtail:/p" grafana/promtail:3.5.0 -config.file=/p/promtail.yml -check-syntax
           docker run --rm -v "$PWD/infra/blackbox:/b" prom/blackbox-exporter:v0.27.0 --config.file=/b/blackbox.yml --config.check
 
+      # -check-syntax only says promtail.yml parses. This runs its pipeline stages
+      # on sample lines and checks the level label each one gets (#102).
+      - name: Check Promtail pipeline labels
+        run: python3 .github/scripts/check_promtail_pipeline.py .
+
       # Dashboards: valid JSON, unique ids, known datasource uids, and every
       # Prometheus query parsed by promtool.
       - name: Check Grafana dashboards
