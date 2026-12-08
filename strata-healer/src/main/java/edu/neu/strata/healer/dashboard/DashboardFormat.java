@@ -28,12 +28,12 @@ public final class DashboardFormat {
         return seconds < 60 ? seconds + "s" : (seconds / 60) + "m " + (seconds % 60) + "s";
     }
 
-    /** {@code L2_APPROVAL} → {@code L2 approval}. */
-    public String level(String level) {
+    /** {@code L2_APPROVAL} → {@code L2 approval}. Takes the {@code AutonomyLevel} enum or its name. */
+    public String level(Object level) {
         if (level == null) {
             return "—";
         }
-        return level.replaceFirst("_", " ").replace('_', ' ').toLowerCase().replaceFirst("^l", "L");
+        return level.toString().replaceFirst("_", " ").replace('_', ' ').toLowerCase().replaceFirst("^l", "L");
     }
 
     public String percent(double fraction) {

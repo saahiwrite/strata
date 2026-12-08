@@ -5,6 +5,8 @@ import edu.neu.strata.healer.audit.AuditEventType;
 import edu.neu.strata.healer.audit.AuditLogService;
 import edu.neu.strata.healer.audit.ChainVerification;
 import edu.neu.strata.healer.model.ActionType;
+import edu.neu.strata.healer.model.AutonomyLevel;
+import edu.neu.strata.healer.model.DecisionOutcome;
 import edu.neu.strata.healer.persistence.DecisionRecord;
 import edu.neu.strata.healer.persistence.IncidentRecord;
 import edu.neu.strata.healer.persistence.IncidentRepository;
@@ -46,13 +48,13 @@ class DashboardControllerTest {
     private static final IncidentRecord UNKNOWN = new IncidentRecord(3, "HighErrorRate", "inventory-service",
             "strata-inventory-service-1", "warning", "ESCALATED", T0.plusSeconds(900), T0.plusSeconds(901));
 
-    private static final DecisionRecord RESTARTED = new DecisionRecord(10, 1, "service-down-restart", "RESTART",
+    private static final DecisionRecord RESTARTED = new DecisionRecord(10, 1, "service-down-restart", ActionType.RESTART,
             "strata-order-service-1", 0.9, true, null, 9, "{\"reversibility\":3,\"blastRadius\":5}",
-            "L0_AUTO", "RECOVERED", T0.plusSeconds(5));
+            AutonomyLevel.L0_AUTO, DecisionOutcome.RECOVERED, T0.plusSeconds(5));
     private static final DecisionRecord ROLLBACK = new DecisionRecord(11, 2, "error-rate-after-deploy-rollback",
-            "ROLLBACK", "strata-order-service-1", 0.8, true, null, 49,
-            "{\"blastRadius\":25,\"reversibility\":20,\"diagnosisConfidence\":4}", "L2_APPROVAL",
-            "AWAITING_APPROVAL", T0.plusSeconds(605));
+            ActionType.ROLLBACK, "strata-order-service-1", 0.8, true, null, 49,
+            "{\"blastRadius\":25,\"reversibility\":20,\"diagnosisConfidence\":4}", AutonomyLevel.L2_APPROVAL,
+            DecisionOutcome.AWAITING_APPROVAL, T0.plusSeconds(605));
 
     @Autowired
     private MockMvc mvc;
@@ -163,8 +165,8 @@ class DashboardControllerTest {
     @Test
     void incidentPageShowsRejectedProposals() throws Exception {
         when(incidents.findById(3)).thenReturn(Optional.of(UNKNOWN));
-        when(incidents.findDecisions(3)).thenReturn(List.of(new DecisionRecord(12, 3, null, "RESTART", "postgres",
-                0.5, false, "target postgres is not on the allow-list", null, null, null, "REJECTED",
+        when(incidents.findDecisions(3)).thenReturn(List.of(new DecisionRecord(12, 3, null, ActionType.RESTART, "postgres",
+                0.5, false, "target postgres is not on the allow-list", null, null, null, DecisionOutcome.REJECTED,
                 T0.plusSeconds(900))));
         when(audit.forIncident(3)).thenReturn(List.of());
 

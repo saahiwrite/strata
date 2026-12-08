@@ -1,6 +1,7 @@
 package edu.neu.strata.healer.dashboard;
 
 import edu.neu.strata.healer.audit.AuditLogService;
+import edu.neu.strata.healer.model.DecisionOutcome;
 import edu.neu.strata.healer.persistence.DecisionRecord;
 import edu.neu.strata.healer.persistence.IncidentRecord;
 import edu.neu.strata.healer.persistence.IncidentRepository;
@@ -38,7 +39,6 @@ import java.util.Set;
 public class DashboardController {
 
     static final int INCIDENT_LIMIT = 50;
-    static final String AWAITING_APPROVAL = "AWAITING_APPROVAL";
     private static final Set<String> STATUSES = Set.of("OPEN", "RESOLVED", "ESCALATED");
 
     private final IncidentRepository incidents;
@@ -88,7 +88,7 @@ public class DashboardController {
         List<PendingApprovalView> pending = new ArrayList<>();
         for (IncidentRecord incident : incidents.findLatest("OPEN", INCIDENT_LIMIT)) {
             for (DecisionRecord decision : incidents.findDecisions(incident.id())) {
-                if (AWAITING_APPROVAL.equals(decision.outcome())) {
+                if (decision.outcome() == DecisionOutcome.AWAITING_APPROVAL) {
                     pending.add(new PendingApprovalView(incident, decision, RiskFactors.parse(decision.riskFactors())));
                 }
             }

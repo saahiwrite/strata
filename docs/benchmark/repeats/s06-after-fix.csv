@@ -1,0 +1,8 @@
+mode,scenario,incident,alert,service,action,level,decision,status,detect_s,close_s
+full,S02,7,ServiceDown,inventory-service,RESTART,L0_AUTO,RECOVERED,RESOLVED,15,32
+full,S06,8,HighErrorRate,inventory-service,,,,ESCALATED,74,80
+full,S02,9,ServiceDown,inventory-service,RESTART,L0_AUTO,RECOVERED,RESOLVED,17,34
+full,S06,10,HighErrorRate,inventory-service,,,,ESCALATED,39,44
+full,S02,11,ServiceDown,inventory-service,RESTART,L0_AUTO,RECOVERED,RESOLVED,18,33
+full,S06,12,HighErrorRate,inventory-service,,,,ESCALATED,92,97
+full,S07,,,,,,,NO_INCIDENT,,

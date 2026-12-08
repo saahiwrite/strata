@@ -1,0 +1,16 @@
+mode,scenario,incident,alert,service,action,level,decision,status,detect_s,close_s
+full,S01,1,ServiceDown,order-service,RESTART,L0_AUTO,RECOVERED,RESOLVED,14,32
+full,S02,2,ServiceDown,inventory-service,RESTART,L0_AUTO,RECOVERED,RESOLVED,17,32
+full,S03,3,ServiceDown,order-service,RESTART,L0_AUTO,RECOVERED,RESOLVED,15,28
+full,S03,4,ServiceDown,inventory-service,RESTART,L0_AUTO,RECOVERED,RESOLVED,15,40
+full,S04,5,ServiceDown,order-service,RESTART,L0_AUTO,RECOVERED,RESOLVED,15,34
+full,S04,6,ServiceDown,order-service,RESTART,L0_AUTO,HANDED_TO_HUMAN,ESCALATED,75,80
+full,S05,7,HighErrorRate,order-service,,,,ESCALATED,38,44
+full,S06,,,,,,,NO_INCIDENT,,
+full,S07,,,,,,,NO_INCIDENT,,
+full,S08,8,HighLatency,order-service,SCALE_OUT,L0_AUTO,RECOVERED,RESOLVED,39,54
+full,S09,9,HighLatency,inventory-service,SCALE_OUT,L0_AUTO,RECOVERED,RESOLVED,44,54
+full,S10,10,HighLatency,order-service,SCALE_OUT,L0_AUTO,FAILED,ESCALATED,38,133
+full,S10,11,HighErrorRate,order-service,,,,ESCALATED,53,58
+full,S11,12,ServiceDown,order-service,RESTART,L0_AUTO,RECOVERED,RESOLVED,29,48
+full,S12,13,HighMemory,inventory-service,,,,ESCALATED,56,61

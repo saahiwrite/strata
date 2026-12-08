@@ -21,6 +21,10 @@ services:
       LOKI_URL: http://loki:3100
       # A restarted Spring Boot service needs ~20-30s before it passes 3 checks in a row
       STRATA_VERIFY_TIMEOUT_SECONDS: 90
+      # LLM diagnosis for errors no rule matches (needs the ollama service; see below)
+      STRATA_LLM_ENABLED: "true"
+      OLLAMA_URL: http://ollama:11434
+      STRATA_LLM_MODEL: ${STRATA_LLM_MODEL:-qwen2.5:0.5b}
       DOCKER_HOST: tcp://docker-proxy:2375
     networks:
       - default
@@ -38,7 +42,10 @@ services:
   #   POST /containers/{id}/restart|start|stop           restart, scale out, rollback
   #   POST /containers/create, DELETE /containers/{id}   scale out and rollback (new copy, old one removed)
   #   POST /networks/{id}/connect|disconnect             put a new copy on the service's network
-  # Everything else (exec, images, volumes, build, system, swarm, events...) gets 403.
+  # Everything else gets 403: images, volumes, build, system, events, /exec/*, and
+  # under /containers exec, archive, update, kill, logs, prune... The env vars below
+  # only switch whole sections on, so the exact list is in our own HAProxy template
+  # (infra/docker-proxy/haproxy.cfg.template, #89). Check: .github/scripts/check_docker_proxy.sh
   docker-proxy:
     image: tecnativa/docker-socket-proxy:v0.5.0
     environment:
@@ -53,8 +60,30 @@ services:
       VERSION: 1
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./infra/docker-proxy/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template:ro
     networks:
       - docker-api
+
+  # Local LLM for diagnosing errors no rule matches (FR3). Optional: start it with
+  # `docker compose --profile llm up`. Without it the healer escalates unknown errors to a human.
+  ollama:
+    image: ollama/ollama:0.12.6
+    profiles: [llm]
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+
+  # Downloads the model once (kept in the ollama-models volume), then exits.
+  ollama-pull:
+    image: ollama/ollama:0.12.6
+    profiles: [llm]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${STRATA_LLM_MODEL:-qwen2.5:0.5b}"]
+    depends_on:
+      - ollama
+    restart: on-failure
 
   postgres:
     image: postgres:16-alpine
@@ -91,6 +120,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # Probes Nginx for Prometheus (#45, S18). Nginx has no metrics endpoint of its own,
+  # so Prometheus asks this exporter to GET /nginx-health and reads probe_success.
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.27.0
+    command:
+      - --config.file=/etc/blackbox/blackbox.yml
+    volumes:
+      - ./infra/blackbox:/etc/blackbox:ro
 
   alertmanager:
     image: prom/alertmanager:v0.28.1
@@ -197,6 +235,7 @@ volumes:
   prometheus-data:
   loki-data:
   grafana-data:
+  ollama-models:
 
 networks:
   # Only the healer and docker-proxy are on this network, and it has no route
