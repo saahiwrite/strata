@@ -71,12 +71,14 @@ The folders follow the components in our Phase 1 system design. Entries marked *
 ```
 strata/
   target-services/
+    chaos-kit/            Shared library: the /chaos/* failure switches, auto-configured into both services
     order-service/        Spring Boot service that STRATA heals (metrics, JSON logs, /chaos/* failure switches)
     inventory-service/    Second Spring Boot service, behind Nginx with order-service
   strata-healer/          The STRATA healer (Spring Boot, Java 21)
     src/main/java/edu/neu/strata/healer/
       model/              Shared types between the stages: Alert, Diagnosis, ActionType, AutonomyLevel, RiskAssessment, ExecutionResult
       api/                REST endpoints: Alertmanager webhook, incidents, audit and trust; security counts; approvals (ApprovalController)
+      dashboard/          Thymeleaf dashboard (/dashboard): incidents, pending approvals with Approve/Deny, trust records, audit chain
       detection/          Turns incoming alerts into incidents (AlertParser, IncidentService)
       diagnosis/          RuleMatcher (rules.yaml) and LokiLogClient; Diagnoser chain, LlmDiagnoser and OllamaClient (in review, #58)
       validation/         ActionValidator (allow-list); LogScreen for prompt injection (in review, #65)
@@ -154,7 +156,22 @@ curl http://localhost:9000/api/trust
 
 On a fresh clone the healer restarted order-service about 25 s after the crash, and the incident showed `RESOLVED` about 20 s after that.
 
-**Secondary use case (bad deployment → rollback with approval):** the rollback action (#66) and the approval API (#71) are merged, but injecting a bad deployment (#41) and the dashboard (#44) are still being built. The commands will be `./scenarios/inject.sh scenario S14`, then approving the pending rollback on `http://localhost:9000/dashboard`. Until the dashboard exists, `GET /api/approvals` lists what is waiting and `POST /api/approvals/{id}/approve` (or `/deny`) answers it.
+**Secondary use case (bad deployment → rollback with approval):**
+
+```bash
+mvn clean package -DskipTests          # once: the broken release is built from the order-service jar
+./scenarios/inject.sh scenario S14
+```
+
+This deploys an `order-service` `1.1-broken` image and sends some traffic. The broken release fails most requests, `HighErrorRate` fires, and the healer proposes a rollback at L2. Open `http://localhost:9000/dashboard` and click **Approve** under *Waiting for approval*: order-service goes back to `1.0` and the incident shows `RESOLVED`. Without the dashboard, `GET /api/approvals` lists what is waiting and `POST /api/approvals/{id}/approve` (or `/deny`) answers it.
+
+**Both use cases in one command:**
+
+```bash
+./scenarios/demo.sh
+```
+
+It starts the stack if it isn't running, then runs S01 (crash → automatic restart → `RESOLVED`) and S14 (bad deployment → rollback proposed at L2 → you click **Approve** on http://localhost:9000/dashboard → rolled back to `1.0` → `RESOLVED`), printing each incident's audit trail. Every step says what it is waiting for and stops with a clear message if it times out. It needs Docker, curl and python3, and takes about 3 minutes plus the time you take to approve.
 
 **Other places to look:** Grafana on `http://localhost:3000` (STRATA dashboard, no login needed), Prometheus on `:9090`, Alertmanager on `:9093`. `./scenarios/inject.sh list` prints every scenario.
 
@@ -247,7 +264,7 @@ On macOS with Colima instead of Docker Desktop, clone the repo somewhere under y
   - diagnosis chain, LLM diagnoser and Ollama client, log screen and injection report
   - Loki client, orchestrator, Prometheus client and recovery verifier
 
-  The target services have 23 each in `order-service` and `inventory-service` (API, metrics, JSON logging, every chaos switch). The persistence tests run the real Flyway migrations on H2 in PostgreSQL mode.
+  The target services have 23 tests in `chaos-kit` for every failure switch and its input validation (`ChaosControllerTest`, `ChaosStateTest`, `MemoryLeakTest`, `ChaosDisabledTest`, `ChaosLogSwitchTest`), 15 in `order-service` and 8 in `inventory-service` (API, metrics, JSON logging, that the switches are wired in, and order-service's broken release for S14). The healer count includes 13 dashboard tests (`DashboardControllerTest`, `DashboardFormatTest`). The persistence tests run the real Flyway migrations on H2 in PostgreSQL mode.
 - **Integration tests (Testcontainers):** `CrashRecoveryIT` kills a real container, posts a `ServiceDown` alert and checks that the healer restarts it, resolves the incident and keeps the audit chain valid, on real PostgreSQL. `PromptInjectionIT` (#65) runs S15 and S16 through the whole healer with the LLM switched on. It also covers a line the screen misses and a malformed model reply, and checks that nothing ever runs. `RollbackApprovalIT` (#71) fires a rollback alert, checks that it waits, approves one decision and denies another, and checks that each can be answered only once (Docker, Loki and the verifier are faked).
 - **In open PRs:** `AutonomyRulesTest` and earned-autonomy cases in the trust, scorer and orchestrator tests (#69).
 - **Monitoring config:** promtool unit tests for the alert rules (`infra/prometheus/tests/alerts-test.yml`), including cases that must stay quiet (a service still starting, errors below the threshold); CI also checks the Prometheus and Alertmanager configs and `docker-compose.yml`. #40 adds tests for `HighLatency` and `HighMemory`.
@@ -272,7 +289,6 @@ docker run --rm -v "$PWD/infra/prometheus:/p" -w /p/tests --entrypoint promtool 
 - The small local model is overconfident (it answered 0.9-1.0 for guesses) and can be steered by log text. The cap, the target lock, the approval floor and the injection screen are there because of this; a larger model is a configuration change (`STRATA_LLM_MODEL`).
 - The injection screen is pattern based, so a reworded instruction can get past it. The later checks still block it (tested in `PromptInjectionIT`), but the screen alone isn't enough.
 - The healer mounts the Docker socket, which gives it full control of every container; a socket proxy that allows only the calls it needs is #63.
-- `order-service` and `inventory-service` each have an identical copy of the chaos package (#60).
 - Failure switches live in memory, so a restart resets them. This is intended (it's what lets a restart fix S05-S12), but a switch can't survive a restart for testing.
 - The integration tests need Docker; on Colima they need the two extra environment variables above.
 
@@ -282,7 +298,7 @@ docker run --rm -v "$PWD/infra/prometheus:/p" -w /p/tests --entrypoint promtool 
 
 | Member | Contributions This Phase |
 |---|---|
-| Nida Esen | _To be filled in._ Assigned: #41 bad-deploy image, #42 chaos log switch, #43 traffic spike, #44 dashboard, #59 demo script, #60 shared chaos module |
+| Nida Esen | **Shared chaos module (#60):** moved the copied chaos package out of both services into `target-services/chaos-kit`, auto-configured into `order-service` and `inventory-service`, with its own tests.<br>**Log switch (#42):** a chaos switch that writes planted or unknown log lines, for S15-S17 (prompt injection and errors no rule knows).<br>**Bad deployment (#41):** an `order-service` `1.1-broken` image and `./scenarios/inject.sh deploy order-service <tag>` for S14.<br>**Traffic spike (#43):** a k6 script (`scenarios/load/spike.js`) run in Docker by `./scenarios/inject.sh spike` for S13.<br>**Dashboard (#44, FR12):** the Thymeleaf dashboard at `/dashboard` (incidents with filters, each incident's decisions and audit trail, pending approvals with a risk preview and Approve/Deny buttons, trust records and the audit chain status); `DashboardControllerTest`, `DashboardFormatTest`.<br>**Demo script (#59):** `scenarios/demo.sh`, both use cases end to end in one command. |
 | Shivani Radhakrishnan | **Healer in Compose and CI (#38):** added the services, Nginx and the healer to Compose, `CrashRecoveryIT` and the GitHub Actions CI; followed the README from a fresh clone and fixed two bugs it found (`ServiceDown` firing while services were still starting, and a 30 s recovery timeout that marked good restarts as failures).<br>**Alerts:** `HighLatency` and `HighMemory` with promtool tests, and why 50% heap rather than 80% (#40); `GatewayDown` for Nginx through the blackbox exporter (#74).<br>**Least privilege:** the healer reaches Docker only through `docker-proxy` (#70); fixed restarts failing after the proxy's connection sat idle (`FreshConnectionDockerHttpClient`, #75); replaced the proxy's stock rules with our own HAProxy allow list, so only the healer's 11 Docker calls get through and exec, archive, kill, prune and the rest get 403, checked in CI by `check_docker_proxy.sh` (#90).<br>**Coverage and CI:** JaCoCo for unit and integration tests, summarised in every CI run (#73); a test-results summary with reports kept on failure (#88); CI checks for the Loki, Promtail and blackbox configs and the Grafana dashboards, with every dashboard query parsed by promtool (#91).<br>**Benchmark (#81, #95):** `scenarios/benchmark.py` and the first run of S01-S12 with full STRATA (`docs/benchmark/`); then 3 repeated runs from a clean stack with `benchmark_summary.py` for averages (MTTR 40 s, range 38-43 s; 6 of 11 auto-resolved in every run), and a fix for S06 never being seen because the script stopped waiting before `HighErrorRate` could fire (#95).<br>**QA (#83, #84, #93, #96):** infrastructure test cases in `docs/qa/infra-tests.md` (alerts, verifier, proxy, CI, live checks on the stack), and tests for every `PrometheusClient` branch, which found two parsing bugs (`+Inf`/`-Inf`, bad sample values). Edge-case promtool tests for every alert (exact 20% error limit, short blips under each `for:` time, no traffic), each checked by loosening the rule on purpose; they showed `ServiceDown` clears by itself after 10 minutes down, now in the runbook (#93). Edge-case tests for `PrometheusRecoveryVerifier` (a timeout shorter than one poll, bad settings, the real sleep), now at 100% line and branch coverage (#96). Live timing on the stack for HighErrorRate, HighLatency, HighMemory and GatewayDown, from injection to Alertmanager; 46 test cases in the QA doc.<br>**Alert runbook (#86):** `docs/runbook/alerts.md`, what to check and do when each alert fires.<br>Still open: #46 (comparison modes and S13-S18), #48 (final fresh-clone check), #82 (QA doc). |
 | Madhuri Hegde | **Scale out and rollback (#66):** `ScaleOutAction`, `RollbackAction` with a canary (one instance first, then the rest), `ComposeServices`, `ContainerCloner`, the new rules in `rules.yaml` and the allow-list; `ScaleOutActionTest`, `RollbackActionTest`, `ExecutionWiringTest`.<br>**Orchestrator stages and incident lifecycle (#67):** split `HealingOrchestrator` into `DiagnosisStage`, `AssessmentStage` and `ExecutionStage`, with `IncidentLifecycle` as the one place that changes an incident's status or a decision's outcome (a transition table that rejects illegal moves) and the `DecisionOutcome` enum; `IncidentLifecycleTest`, the stage tests and `OrchestrationDesignTest`.<br>**Undo when recovery fails (#68):** `ActionExecutor.undo`, `ScaleOutAction.undo`, the `created` field on `ExecutionResult` and an `UNDO` audit entry; a restart and a rollback that didn't help are escalated, not undone.<br>**L2 approval workflow (#71):** `ApprovalService` and `ApprovalController` (`GET /api/approvals`, `POST /api/approvals/{id}/approve` and `/deny`), single-use answers, a 30-minute timeout that hands the incident to a human, and `ApprovalServiceTest`, `ApprovalControllerTest` and `RollbackApprovalIT`.<br>Also fixed the allow-list tests that scale out and rollback broke (`HealingOrchestratorTest`, `PromptInjectionIT`). |
 | Saahithi Mallarapu | Planned Phase 3 (milestone and issues #41-#64) and wrote this README (feature status, scope changes, design patterns, diagrams, testing, known issues). **In review:** LLM diagnosis with Ollama (`Diagnoser`, `DiagnosisChain`, `LlmDiagnoser`, `OllamaClient`, the LLM approval floor in the policy, Ollama in Compose, and a live check against the real model) (#58); prompt-injection defense (`LogScreen`, `INJECTION_SUSPECTED`, `InjectionReport`, `GET /api/security/injections`, `PromptInjectionIT`) (#65); earned autonomy (`AutonomyRules`, the `autonomy` policy section, migration V3, `AUTONOMY_CHANGE` audit entries) (#69). Assigned: #62, #64, and the submission (#55) |
