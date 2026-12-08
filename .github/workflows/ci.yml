@@ -66,5 +66,41 @@ jobs:
       - name: Check Alertmanager config
         run: docker run --rm -v "$PWD/infra/alertmanager:/a" --entrypoint amtool prom/alertmanager:v0.28.1 check-config /a/alertmanager.yml
 
+      # The alert names live in three places: alerts.yml, the runbook and the
+      # healer's rules.yaml. A rename in one of them used to break nothing in CI.
+      - name: Check alerts match the runbook and the healer rules
+        run: python3 .github/scripts/check_alert_runbook.py .
+
+      - name: Check every alert routes to the healer
+        run: |
+          for alert in $(sed -n 's/^ *- alert: *//p' infra/prometheus/alerts.yml); do
+            docker run --rm -v "$PWD/infra/alertmanager:/a" --entrypoint amtool prom/alertmanager:v0.28.1 \
+              config routes test --config.file=/a/alertmanager.yml --verify.receivers=strata-healer \
+              alertname="$alert" service=order-service
+          done
+
       - name: Check docker-compose.yml
         run: cp .env.example .env && docker compose config -q
+
+      - name: Check docker-proxy allow list
+        run: .github/scripts/check_docker_proxy.sh
+
+      # Loki, Promtail and the blackbox exporter only read their config at startup,
+      # so a typo there used to show up only on `docker compose up`.
+      - name: Check Loki, Promtail and blackbox configs
+        run: |
+          docker run --rm -v "$PWD/infra/loki:/l" grafana/loki:3.5.0 -config.file=/l/loki.yml -verify-config
+          docker run --rm -v "$PWD/infra/promtail:/p" grafana/promtail:3.5.0 -config.file=/p/promtail.yml -check-syntax
+          docker run --rm -v "$PWD/infra/blackbox:/b" prom/blackbox-exporter:v0.27.0 --config.file=/b/blackbox.yml --config.check
+
+      # -check-syntax only says promtail.yml parses. This runs its pipeline stages
+      # on sample lines and checks the level label each one gets (#102).
+      - name: Check Promtail pipeline labels
+        run: python3 .github/scripts/check_promtail_pipeline.py .
+
+      # Dashboards: valid JSON, unique ids, known datasource uids, and every
+      # Prometheus query parsed by promtool.
+      - name: Check Grafana dashboards
+        run: |
+          python3 .github/scripts/check_grafana_dashboards.py . --promql-out "$RUNNER_TEMP/dashboard-queries.yml"
+          docker run --rm -v "$RUNNER_TEMP:/q" --entrypoint promtool prom/prometheus:v3.5.0 check rules /q/dashboard-queries.yml

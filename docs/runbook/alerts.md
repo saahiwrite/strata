@@ -25,7 +25,9 @@ The incident's `audit` list tells you why STRATA did what it did. The
 `INCIDENT_CLOSED` gives the reason it closed.
 
 How long things take: Alertmanager waits `group_wait: 5s` before it sends an
-alert, and it sends it again every 5 minutes while the alert is still firing.
+alert. While the alert is still firing it sends it again 5m to 5m30s later
+(`repeat_interval: 5m`, checked on the 30s `group_interval` ticks; 5m30s
+measured in QA-INF-52). A resolved alert reaches the healer within 30s.
 The healer won't restart the same container twice within 60s (cooldown).
 
 ## ServiceDown (critical)
@@ -57,6 +59,11 @@ crash loop, scenario S04) or the restart didn't bring the service back in time.
 
 **False alarms:** a service that is still starting does not fire this alert. That
 is what the `max_over_time(...[10m]) == 1` part is for.
+
+**Clears by itself after 10 minutes:** the same guard means that once a service has
+been down for more than 10 minutes, the alert goes away and Alertmanager sends
+"resolved", even though the service is still down. Don't read that as fixed.
+Check `docker compose ps` (tested in `alerts-test.yml`, QA-INF-36).
 
 ## HighErrorRate (warning)
 
@@ -168,4 +175,6 @@ Alertmanager keeps retrying the webhook, but nothing gets healed. Check
 `docker compose ps strata-healer` and `docker compose logs --tail 100 strata-healer`.
 It needs Postgres to be healthy and docker-proxy to be running. Restarts from the
 healer go through docker-proxy, so if every action fails with 403, check the proxy
-settings in `docker-compose.yml`.
+allow list in `infra/docker-proxy/haproxy.cfg.template` and run
+`.github/scripts/check_docker_proxy.sh`. A new kind of action that needs another
+Docker call has to be added to that list.

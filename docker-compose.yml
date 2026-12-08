@@ -42,9 +42,10 @@ services:
   #   POST /containers/{id}/restart|start|stop           restart, scale out, rollback
   #   POST /containers/create, DELETE /containers/{id}   scale out and rollback (new copy, old one removed)
   #   POST /networks/{id}/connect|disconnect             put a new copy on the service's network
-  # Everything else (images, volumes, build, system, swarm, events, /exec/*...) gets 403.
-  # One gap: POST /containers/{id}/exec is allowed (it is under /containers), so an exec
-  # can be created but not started (/exec/{id}/start is 403). See docs/qa/infra-tests.md D-1.
+  # Everything else gets 403: images, volumes, build, system, events, /exec/*, and
+  # under /containers exec, archive, update, kill, logs, prune... The env vars below
+  # only switch whole sections on, so the exact list is in our own HAProxy template
+  # (infra/docker-proxy/haproxy.cfg.template, #89). Check: .github/scripts/check_docker_proxy.sh
   docker-proxy:
     image: tecnativa/docker-socket-proxy:v0.5.0
     environment:
@@ -62,6 +63,7 @@ services:
       DISABLE_IPV6: 1
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./infra/docker-proxy/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template:ro
     networks:
       - docker-api
 
@@ -199,8 +201,13 @@ services:
   # Target services that STRATA heals. Build the jars first (mvn clean package -DskipTests).
   # No restart policy on purpose: when a service crashes it stays down until the healer
   # restarts it. Their ports are not published; reach them through Nginx on :8080.
+  # The image tag is normally 1.0. `scenarios/inject.sh deploy order-service <tag>` sets
+  # ORDER_SERVICE_TAG to swap in another release (S14's bad deployment) without rebuilding.
   order-service:
-    build: ./target-services/order-service
+    image: strata/order-service:${ORDER_SERVICE_TAG:-1.0}
+    build:
+      context: ./target-services/order-service
+      target: release
     expose:
       - "8080"
 
