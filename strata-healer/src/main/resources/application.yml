@@ -17,6 +17,8 @@ management:
       application: strata-healer
 
 strata:
+  # full (default), rules-only or off; only the benchmark changes it (HealingMode, #46)
+  mode: ${STRATA_MODE:full}
   loki:
     url: ${LOKI_URL:http://loki:3100}
   cooldown:

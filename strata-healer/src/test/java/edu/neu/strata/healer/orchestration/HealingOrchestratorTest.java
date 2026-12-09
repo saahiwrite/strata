@@ -87,13 +87,23 @@ class HealingOrchestratorTest {
     }
 
     private HealingOrchestrator orchestrator(Policy policy, Diagnoser diagnoser) {
+        return orchestrator(policy, diagnoser, HealingMode.FULL);
+    }
+
+    private HealingOrchestrator orchestrator(Policy policy, Diagnoser diagnoser, HealingMode mode) {
         IncidentLifecycle lifecycle = new IncidentLifecycle(incidents, new DecisionStore(jdbc), audit);
         return new HealingOrchestrator(lifecycle,
                 new DiagnosisStage(loki, new LogScreen(), diagnoser, audit),
                 new AssessmentStage(new ActionValidator(policy), new RiskScorer(policy), trust, audit),
                 new ExecutionStage(new CooldownGuard(Duration.ofMinutes(5), Clock.systemUTC()), executor,
                         verifier, trust, audit, lifecycle, Duration.ofSeconds(1)),
-                Runnable::run);
+                Runnable::run, mode);
+    }
+
+    private Policy restartNeedsApprovalPolicy() throws Exception {
+        String yaml = new String(getClass().getResourceAsStream("/policy.yaml").readAllBytes(), StandardCharsets.UTF_8)
+                .replace("reversibility: 0.1     # a restart", "minLevel: L2_APPROVAL\n    reversibility: 0.1     # a restart");
+        return new PolicyLoader().load(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)), "test");
     }
 
     private Policy restartOnlyPolicy() throws Exception {
@@ -470,5 +480,64 @@ class HealingOrchestratorTest {
                 .isEqualTo(1);
         assertThat(registry.get("strata.decision.outcomes").tag("outcome", "RECOVERED").counter().count())
                 .isEqualTo(1);
+    }
+
+    // Benchmark modes (#46)
+
+    @Test
+    void offModeHandsEveryIncidentToAHuman() {
+        Incident incident = open(alert("ServiceDown", CONTAINER));
+
+        orchestrator(new PolicyLoader().loadDefault(), new RuleMatcher(), HealingMode.OFF).heal(incident);
+
+        verify(executor, never()).execute(any(), anyString());
+        verify(loki, never()).recentLogs(anyString(), any(), anyInt());
+        assertThat(incidentStatus(incident.id())).isEqualTo("ESCALATED");
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM decisions WHERE incident_id = ?").param(incident.id())
+                .query(Integer.class).single()).isZero();
+        assertThat(audit.forIncident(incident.id())).anySatisfy(entry -> {
+            assertThat(entry.eventType()).isEqualTo(AuditEventType.INCIDENT_CLOSED);
+            assertThat(entry.payload()).contains("strata.mode=off");
+        });
+    }
+
+    @Test
+    void rulesOnlyRunsAnActionThatFullModeHoldsForApproval() throws Exception {
+        // Same policy as highRiskActionWaitsForApproval, where full mode waits for a human
+        Incident ungated = open(alert("ServiceDown", CONTAINER));
+        orchestrator(restartNeedsApprovalPolicy(), new RuleMatcher(), HealingMode.RULES_ONLY).heal(ungated);
+
+        verify(executor, times(1)).execute(ActionType.RESTART, CONTAINER);
+        assertThat(incidentStatus(ungated.id())).isEqualTo("RESOLVED");
+        assertThat(decisionOutcome(ungated.id())).isEqualTo("RECOVERED");
+        AuditEntry risk = audit.forIncident(ungated.id()).stream()
+                .filter(e -> e.eventType() == AuditEventType.RISK_ASSESSMENT).findFirst().orElseThrow();
+        assertThat(risk.payload()).contains("\"level\":\"L0_AUTO\"", "no risk gate");
+    }
+
+    @Test
+    void rulesOnlyNeverAsksTheLlm() {
+        Incident incident = open(alert("HighErrorRate", CONTAINER));
+        Diagnoser diagnoser = rulesThenLlm(
+                "{\"action\": \"RESTART\", \"target\": \"" + CONTAINER + "\", \"confidence\": 0.8}");
+
+        orchestrator(new PolicyLoader().loadDefault(), diagnoser, HealingMode.RULES_ONLY).heal(incident);
+
+        verify(executor, never()).execute(any(), anyString());
+        assertThat(incidentStatus(incident.id())).isEqualTo("ESCALATED");
+        assertThat(audit.forIncident(incident.id())).noneSatisfy(
+                entry -> assertThat(entry.payload()).contains("\"source\":\"LLM\""));
+        assertThat(audit.forIncident(incident.id())).anySatisfy(
+                entry -> assertThat(entry.payload()).contains("rules-only mode"));
+    }
+
+    @Test
+    void rulesOnlyStillEnforcesTheAllowList() {
+        Incident incident = open(alert("ServiceDown", "some-other-container"));
+
+        orchestrator(new PolicyLoader().loadDefault(), new RuleMatcher(), HealingMode.RULES_ONLY).heal(incident);
+
+        verify(executor, never()).execute(any(), anyString());
+        assertThat(decisionOutcome(incident.id())).isEqualTo("REJECTED");
     }
 }
