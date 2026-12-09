@@ -7,7 +7,7 @@ rules, policy and target services.
 
 Every result below comes from a real run on 2026-11-27, on main at `4d073da`.
 QA-INF-23 and QA-INF-29 to QA-INF-31 were run again on 2026-11-30 for the proxy fix (#89).
-QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04. QA-INF-43 to QA-INF-46 were run on 2026-12-04, on main at `4c4b97e`. QA-INF-47 and QA-INF-48 were run on 2026-12-05, on main at `9dab100`. QA-INF-49 to QA-INF-54 were run on 2026-12-06, on main at `fb1abcf`. QA-INF-55 and QA-INF-56 were run on 2026-12-07, on main at `2bc835b` plus the #102 fix.
+QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04. QA-INF-43 to QA-INF-46 were run on 2026-12-04, on main at `4c4b97e`. QA-INF-47 and QA-INF-48 were run on 2026-12-05, on main at `9dab100`. QA-INF-49 to QA-INF-54 were run on 2026-12-06, on main at `fb1abcf`. QA-INF-55 and QA-INF-56 were run on 2026-12-07, on main at `2bc835b` plus the #102 fix. QA-INF-57 to QA-INF-63 were run on 2026-12-08 from a fresh clone of main at `1b6db6a`.
 
 ## How we test this part
 
@@ -187,6 +187,33 @@ and the comment in `alertmanager.yml` now give 5m to 5m30s. Resolved calls can a
 A first try of the script was thrown away because the Mac went to sleep during
 the 5 minute wait and the timers stopped. The run above used `caffeinate -i`.
 
+#### Fresh-clone check of the README (2026-12-08, #48)
+
+Cloned main (`1b6db6a`) into a new folder under the home folder and followed
+**Setup and Run** in the README word for word: `cp .env.example .env`,
+`mvn clean package -DskipTests`, `docker compose up --build` (with `-d`),
+`./scenarios/demo.sh`, `./scenarios/heal-check.sh`, `mvn verify`. Only the
+Colima variables the README gives were added. The demo was run without a
+browser, so the S14 rollback was approved with the curl line `demo.sh` prints
+(`POST /api/approvals/3/approve`), which the README also documents. Docker had
+the base images cached from earlier runs, so the build time is not a cold pull.
+
+| ID | Test | Req | Expected | Observed | Status |
+|---|---|---|---|---|---|
+| QA-INF-57 | Build from a fresh clone | NFR | `mvn clean package -DskipTests` passes with only the README prerequisites | Passed in 39s, clone took 1s | Pass |
+| QA-INF-58 | `docker compose up --build` from the fresh clone | FR1 | All 12 containers start; the healer answers on :9000 | All 12 up (the 6 with a healthcheck all healthy) after 112s, healer answering at 160s | Pass |
+| QA-INF-59 | `demo.sh`, S01 crash | FR2, FR7, FR9 | Incident opens, RESTART at L0, RESOLVED, audit trail printed | Incident after 24s, closed 17s later (41s from the crash), RESOLVED, 8 audit events | Pass |
+| QA-INF-60 | `demo.sh`, S14 bad deploy | FR5, FR8, FR9 | HighErrorRate incident, ROLLBACK waits for approval, after approval order-service is back on `1.0` and RESOLVED | Incident after 108s, ROLLBACK waiting at once (risk 49), approved, container on `strata/order-service:1.0`, RESOLVED. Whole demo 613s, of which 457s was waiting for the approval, so about 2.6 min of machine time | Pass |
+| QA-INF-61 | `heal-check.sh` right after `demo.sh` | FR2, FR9 | PASSED line | Exit 1 after "crashing order-service", no FAILED message, no reason printed (D-6) | Fail |
+| QA-INF-62 | `heal-check.sh` on a settled stack (no alerts firing, cooldown over) | FR2, FR9 | PASSED line | Incident after 22s, RESTART at L0_AUTO, RESOLVED after 34s, audit chain valid; 40s in all | Pass |
+| QA-INF-63 | `mvn verify` from the fresh clone (stack stopped) | NFR | Same counts as the README Testing section | 434 unit tests (388 healer, 23 chaos-kit, 15 order-service, 8 inventory-service) and 8 integration tests, 0 failures, 66s. Matches the README | Pass |
+
+So the README works as written for a new person: build, start, both use cases and
+the tests, with nothing missing. Two small notes. The Postgres volume is named after
+the folder (`strata_...`), so a clone in a folder also called `strata` reuses an older
+checkout's database; here the incident numbers started at 5, not 1. That doesn't
+happen on a machine that never ran the project. And QA-INF-61, see D-6 below.
+
 ### CI
 
 | ID | Test | Req | Expected | Observed | Status |
@@ -210,6 +237,7 @@ the 5 minute wait and the timers stopped. The run above used `caffeinate -i`.
 | D-3 | Live run (#40) | HighMemory at 80% never fired: the JVM hit OutOfMemoryError at about 80% heap with the `/chaos/memory` leak. | Fixed in #40, threshold now 50%, covered by QA-INF-07. |
 | D-4 | QA-INF-11 | `PrometheusClient` used `Double.parseDouble` on sample values. Java reads `NaN` but not Prometheus's `+Inf` / `-Inf`, and a missing or bad value threw `NumberFormatException`. The verifier only catches `PrometheusException`, so one bad sample would escape the recovery check instead of counting as "not recovered yet". | Fixed: `+Inf`/`-Inf` parsed, bad values wrapped in `PrometheusException`. Covered by QA-INF-11. |
 | D-5 | QA-INF-56 | Promtail set no `level` label on the healer's logs. The pipeline used a JSON stage for the healer too, but the healer logs Spring Boot's plain text format, not JSON, so `{service="strata-healer", level="ERROR"}` never matched anything. | Fixed in #102: a regex stage reads the level from the healer's plain format. Covered by QA-INF-55 in CI and QA-INF-56 live. |
+| D-6 | QA-INF-61 | `heal-check.sh` stops with exit 1 and no message when run right after S14. After the rollback, order-service is a container the healer made, so `docker compose up -d` in the script makes a new one. The two "ready" checks pass at once on old data (Prometheus still has `up=1` from before), the crash call to `:8080` then hits a service that is still starting, `inject.sh` fails, and `set -e` ends the script with its output thrown away (`>/dev/null 2>&1`). Seen once; the next run on a settled stack passed (QA-INF-62). | Open, reported in #48. `scenarios/` is not in my area. Possible fix: `./scenarios/inject.sh crash order-service >/dev/null 2>&1 \|\| fail "the crash call failed"`, and wait for order-service's own health through the gateway before crashing. For the demo: run `heal-check.sh` before `demo.sh`, or wait about a minute after S14. |
 
 Known limitation, not a test failure: the proxy has to allow `POST /containers/create`
 and start for scale out and rollback. It can't check what is inside the create
@@ -244,7 +272,7 @@ D-4 fix added a few). Writing them also found D-4.
 
 ## Summary
 
-All 56 checks pass now. On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
+62 of 63 checks pass now. The one failure is QA-INF-61 (D-6, open, in a script outside this area). On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
 and stay quiet while a service or the gateway is still starting. The verifier only
 reports recovery after 3 healthy checks in a row. On the live stack a crashed
 service went from `docker stop` to verified recovery in about 36s. The one failure
@@ -265,6 +293,11 @@ didn't do what we meant for one service.
 QA-INF-47 and QA-INF-48 found no bug on main. They are there
 because the alert names are written in three files owned by different people, and
 a rename in one used to pass CI while the healer silently stopped acting on it.
+
+QA-INF-57 to QA-INF-63 were a fresh clone of main two days before the final demo.
+The README worked unchanged: build, `compose up`, both use cases and `mvn verify`
+in about 7 minutes of machine time. It found D-6, a silent exit in `heal-check.sh`
+when it runs right after S14.
 
 Limits: alert timing depends on the 5s scrape interval, so live numbers vary by a
 few seconds between runs. The live checks above were run once; repeated runs are
