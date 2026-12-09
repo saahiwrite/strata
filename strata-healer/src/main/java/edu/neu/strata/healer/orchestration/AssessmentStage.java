@@ -14,7 +14,9 @@ import edu.neu.strata.healer.trust.TrustService;
 import edu.neu.strata.healer.validation.ActionValidator;
 import edu.neu.strata.healer.validation.ValidationResult;
 
-// Checks a proposed action against the allow-list and scores its risk
+/**
+ * Checks a proposed action against the allow-list and scores its risk
+ */
 @Component
 public class AssessmentStage {
 

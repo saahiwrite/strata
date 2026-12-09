@@ -8,6 +8,9 @@ import com.github.dockerjava.core.DefaultDockerClientConfig;
 import com.github.dockerjava.core.DockerClientImpl;
 import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
 
+/**
+ * Builds the {@link DockerClient} that the actions use.
+ */
 @Configuration
 public class DockerConfig {
 

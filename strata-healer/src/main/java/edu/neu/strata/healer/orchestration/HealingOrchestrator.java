@@ -13,7 +13,9 @@ import edu.neu.strata.healer.model.Alert;
 import edu.neu.strata.healer.model.Diagnosis;
 import edu.neu.strata.healer.model.RiskAssessment;
 
-// Keeps the order of the stages: diagnose -> assess -> execute (or wait for a human)
+/**
+ * Keeps the order of the stages: diagnose, assess, then execute (or wait for a human).
+ */
 @Component
 public class HealingOrchestrator {
 

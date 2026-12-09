@@ -30,8 +30,10 @@ import edu.neu.strata.healer.persistence.DecisionRecord;
 import edu.neu.strata.healer.persistence.IncidentRecord;
 import edu.neu.strata.healer.persistence.IncidentRepository;
 
-// L2 actions wait here for an engineer. Each decision can be approved, denied or time out once.
-// If nobody answers in time it goes to a human, it never runs on its own.
+/**
+ * L2 actions wait here for an engineer. Each decision can be approved, denied or time out once.
+ * If nobody answers in time it goes to a human, it never runs on its own.
+ */
 @Component
 public class ApprovalService {
 

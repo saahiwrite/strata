@@ -9,6 +9,10 @@ import org.springframework.stereotype.Component;
 
 import edu.neu.strata.healer.model.Alert;
 
+/**
+ * Turns an Alertmanager webhook payload into {@link Alert}s. Resolved alerts and alerts
+ * with missing or broken labels are skipped, so one bad entry doesn't drop the others.
+ */
 @Component
 public class AlertParser {
 

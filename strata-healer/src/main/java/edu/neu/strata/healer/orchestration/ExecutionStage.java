@@ -19,7 +19,9 @@ import edu.neu.strata.healer.model.ExecutionResult;
 import edu.neu.strata.healer.trust.TrustService;
 import edu.neu.strata.healer.verification.RecoveryVerifier;
 
-// Runs an approved action: cooldown check, execute, verify recovery, update the trust record
+/**
+ * Runs an approved action: cooldown check, execute, verify recovery, update the trust record
+ */
 @Component
 public class ExecutionStage {
 

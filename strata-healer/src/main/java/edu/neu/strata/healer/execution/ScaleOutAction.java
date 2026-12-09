@@ -14,7 +14,9 @@ import com.github.dockerjava.api.model.Container;
 import edu.neu.strata.healer.model.ActionType;
 import edu.neu.strata.healer.model.ExecutionResult;
 
-// Starts one more instance of the service the target container belongs to
+/**
+ * Starts one more instance of the service the target container belongs to
+ */
 @Component
 public class ScaleOutAction {
 

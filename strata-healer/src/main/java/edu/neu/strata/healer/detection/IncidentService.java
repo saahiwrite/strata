@@ -8,6 +8,10 @@ import org.springframework.stereotype.Service;
 import edu.neu.strata.healer.model.Alert;
 import edu.neu.strata.healer.persistence.IncidentStore;
 
+/**
+ * Opens incidents from alerts and closes them as resolved or escalated.
+ * A repeat of an alert that already has an open incident gets that incident back.
+ */
 @Service
 public class IncidentService {
 

@@ -16,6 +16,11 @@ import org.springframework.web.server.ResponseStatusException;
 import edu.neu.strata.healer.orchestration.ApprovalService;
 import edu.neu.strata.healer.orchestration.PendingApproval;
 
+/**
+ * REST API for L2 approvals: {@code GET /api/approvals} lists what is waiting, and
+ * {@code POST /api/approvals/{id}/approve} or {@code /deny} answers one.
+ * An unknown id is 404 and a decision that was already answered is 409.
+ */
 @RestController
 @RequestMapping("/api/approvals")
 public class ApprovalController {

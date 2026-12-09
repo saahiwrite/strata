@@ -13,6 +13,9 @@ import org.springframework.web.client.RestClient;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
+/**
+ * Reads a container's recent log lines from Loki for diagnosis.
+ */
 @Component
 public class LokiLogClient {
 

@@ -9,6 +9,11 @@ import com.github.dockerjava.api.DockerClient;
 import edu.neu.strata.healer.model.ActionType;
 import edu.neu.strata.healer.model.ExecutionResult;
 
+/**
+ * Runs actions through Docker. Restarts the container itself and hands scale out and
+ * rollback to {@link ScaleOutAction} and {@link RollbackAction}. Errors come back as a
+ * failed {@link ExecutionResult} instead of an exception. Only a scale out can be undone.
+ */
 @Component
 public class DockerActionExecutor implements ActionExecutor {
 

@@ -10,7 +10,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-// Stops us from restarting the same container over and over
+/**
+ * Stops us from restarting the same container over and over
+ */
 @Component
 public class CooldownGuard {
 

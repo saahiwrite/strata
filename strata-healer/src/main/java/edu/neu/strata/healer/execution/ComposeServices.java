@@ -8,7 +8,9 @@ import org.springframework.stereotype.Component;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.model.Container;
 
-// Finds the containers that belong to one Docker Compose service
+/**
+ * Finds the containers that belong to one Docker Compose service
+ */
 @Component
 public class ComposeServices {
 
