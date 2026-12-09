@@ -2,7 +2,9 @@ package edu.neu.strata.healer.orchestration;
 
 import edu.neu.strata.healer.model.DecisionOutcome;
 
-// A saved decision and where it is now. Only IncidentLifecycle changes the outcome.
+/**
+ * A saved decision and where it is now. Only IncidentLifecycle changes the outcome.
+ */
 public class Decision {
 
     private final long id;

@@ -11,6 +11,10 @@ import org.springframework.web.bind.annotation.RestController;
 import edu.neu.strata.healer.detection.AlertParser;
 import edu.neu.strata.healer.orchestration.HealingOrchestrator;
 
+/**
+ * Receives Alertmanager webhooks on {@code POST /api/alerts} and hands each firing alert
+ * to the {@link HealingOrchestrator}. Answers 202 right away; the healing runs in the background.
+ */
 @RestController
 @RequestMapping("/api/alerts")
 public class AlertWebhookController {

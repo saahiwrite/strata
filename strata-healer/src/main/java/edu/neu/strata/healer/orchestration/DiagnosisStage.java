@@ -18,7 +18,9 @@ import edu.neu.strata.healer.model.Alert;
 import edu.neu.strata.healer.model.Diagnosis;
 import edu.neu.strata.healer.validation.LogScreen;
 
-// Reads the recent logs, screens them, and asks the diagnosers what is wrong
+/**
+ * Reads the recent logs, screens them, and asks the diagnosers what is wrong
+ */
 @Component
 public class DiagnosisStage {
 

@@ -4,7 +4,9 @@ import java.time.Instant;
 
 import com.fasterxml.jackson.annotation.JsonRawValue;
 
-// What an engineer sees before saying yes or no
+/**
+ * What an engineer sees before saying yes or no
+ */
 public record PendingApproval(
         long decisionId,
         long incidentId,

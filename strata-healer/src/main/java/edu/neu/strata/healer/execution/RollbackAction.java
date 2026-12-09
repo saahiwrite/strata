@@ -17,7 +17,9 @@ import edu.neu.strata.healer.model.ActionType;
 import edu.neu.strata.healer.model.ExecutionResult;
 import edu.neu.strata.healer.verification.RecoveryVerifier;
 
-// Puts the previous image back on every instance of a service, one instance first (canary)
+/**
+ * Puts the previous image back on every instance of a service, one instance first (canary)
+ */
 @Component
 public class RollbackAction {
 

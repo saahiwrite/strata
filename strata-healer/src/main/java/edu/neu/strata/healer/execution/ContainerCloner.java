@@ -8,7 +8,9 @@ import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.command.InspectContainerResponse;
 import com.github.dockerjava.api.model.ContainerNetwork;
 
-// Starts a copy of an existing container, possibly from a different image
+/**
+ * Starts a copy of an existing container, possibly from a different image
+ */
 @Component
 public class ContainerCloner {
 

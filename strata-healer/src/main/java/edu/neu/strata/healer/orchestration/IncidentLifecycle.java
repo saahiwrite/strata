@@ -21,8 +21,10 @@ import edu.neu.strata.healer.model.Diagnosis;
 import edu.neu.strata.healer.model.RiskAssessment;
 import edu.neu.strata.healer.persistence.DecisionStore;
 
-// The only place that changes an incident's status or a decision's outcome.
-// Illegal moves are rejected here, and the closing ones are written to the audit log.
+/**
+ * The only place that changes an incident's status or a decision's outcome.
+ * Illegal moves are rejected here, and the closing ones are written to the audit log.
+ */
 @Component
 public class IncidentLifecycle {
 
