@@ -81,8 +81,12 @@ scrape_configs:
           service: {service}
 """
 
-# Dry run output: "<timestamp>\t{label="value", ...}<optional tab><line>"
-OUTPUT_LINE = re.compile(r"^\S+\t\{([^}]*)\}\t?(.*)$")
+# Dry run output: "<timestamp>\t{label="value", ...}<optional tab><line>". Promtail
+# sometimes leaves out the tab after the timestamp ("...+0000{service=...}"), so the
+# timestamp is "anything up to the first tab or brace". Requiring the tab made those
+# lines go unread: the check then waited for them until the 60 s timeout, or read the
+# log line's own JSON as the labels (the flaky "service label None" failures in CI).
+OUTPUT_LINE = re.compile(r"^[^\t{]+\t?\{([^}]*)\}\t?(.*)$")
 LABEL = re.compile(r'(\w+)="((?:[^"\\]|\\.)*)"')
 
 
