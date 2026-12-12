@@ -26,6 +26,9 @@ services:
       OLLAMA_URL: http://ollama:11434
       STRATA_LLM_MODEL: ${STRATA_LLM_MODEL:-qwen2.5:0.5b}
       DOCKER_HOST: tcp://docker-proxy:2375
+      # full (default), rules-only (no LLM, no risk gate) or off (every incident goes to a human).
+      # Only the benchmark changes it: STRATA_MODE=rules-only docker compose up -d strata-healer (#46)
+      STRATA_MODE: ${STRATA_MODE:-full}
     networks:
       - default
       - docker-api

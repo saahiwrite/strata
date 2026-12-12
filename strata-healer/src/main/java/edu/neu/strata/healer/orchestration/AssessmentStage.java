@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 import edu.neu.strata.healer.audit.AuditEventType;
 import edu.neu.strata.healer.audit.AuditLogService;
 import edu.neu.strata.healer.detection.Incident;
+import edu.neu.strata.healer.model.AutonomyLevel;
 import edu.neu.strata.healer.model.Diagnosis;
 import edu.neu.strata.healer.model.RiskAssessment;
 import edu.neu.strata.healer.policy.RiskScorer;
@@ -58,5 +59,28 @@ public class AssessmentStage {
                 "level", risk.level().name(),
                 "factors", risk.factors()));
         return new Result(null, risk);
+    }
+
+    /**
+     * The benchmark's rules-only mode: the allow-list still applies, but the risk scorer is skipped
+     * and an allowed action is treated as L0 (runs at once, no approval). The audit log says so.
+     */
+    public Result assessWithoutRiskGate(Incident incident, Diagnosis diagnosis) {
+        long id = incident.id();
+
+        ValidationResult validation = validator.validate(diagnosis);
+        audit.append(AuditEventType.VALIDATION, id, Map.of(
+                "allowed", validation.allowed(),
+                "reason", validation.reason()));
+        if (!validation.allowed()) {
+            return new Result(validation.reason(), null);
+        }
+
+        RiskAssessment ungated = new RiskAssessment(RiskAssessment.MIN_SCORE, AutonomyLevel.L0_AUTO, Map.of());
+        audit.append(AuditEventType.RISK_ASSESSMENT, id, Map.of(
+                "score", ungated.score(),
+                "level", ungated.level().name(),
+                "skipped", "rules-only mode: no risk gate"));
+        return new Result(null, ungated);
     }
 }

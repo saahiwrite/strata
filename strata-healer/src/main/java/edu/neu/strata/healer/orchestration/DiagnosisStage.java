@@ -56,6 +56,11 @@ public class DiagnosisStage {
     }
 
     public Result diagnose(Incident incident) {
+        return diagnose(incident, true);
+    }
+
+    // allowLlm false: only the rules may answer (the benchmark's rules-only mode)
+    public Result diagnose(Incident incident, boolean allowLlm) {
         Alert alert = incident.alert();
         long id = incident.id();
         List<String> logs = logClient.recentLogs(logSource(alert), LOG_WINDOW, LOG_LIMIT);
@@ -63,7 +68,7 @@ public class DiagnosisStage {
         // Logs are untrusted (FR4): lines that try to instruct the healer are withheld from every
         // diagnoser, and the LLM isn't asked at all for this incident; only the rules may answer.
         LogScreen.Result screened = logScreen.screen(logs);
-        Diagnoser diagnosing = diagnoser;
+        Diagnoser diagnosing = allowLlm ? diagnoser : diagnoser.withoutLlm();
         if (screened.suspicious()) {
             audit.append(AuditEventType.INJECTION_SUSPECTED, id, Map.of(
                     "linesWithheld", screened.findings().size(),
@@ -81,7 +86,7 @@ public class DiagnosisStage {
             audit.append(AuditEventType.DIAGNOSIS, id, Map.of("result", "no diagnosis", "durationMs", diagnosisMs));
             String reason = screened.suspicious()
                     ? "possible prompt injection in the logs; no rule matched, so the LLM was not asked"
-                    : "no rule matched and no LLM diagnosis";
+                    : allowLlm ? "no rule matched and no LLM diagnosis" : "no rule matched (rules-only mode)";
             return new Result(Optional.empty(), reason);
         }
 
