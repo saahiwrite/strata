@@ -383,12 +383,14 @@ def summarize(rows):
         by_scenario.setdefault(row["scenario"], []).append(row)
 
     faulty = [s for s in by_scenario if s not in EXPECT_NO_INCIDENT]
-    auto = [s for s in faulty
-            if by_scenario[s][0]["status"] != "NO_INCIDENT"
-            and by_scenario[s][-1]["status"] == "RESOLVED"]
+    fixed = [s for s in faulty
+             if by_scenario[s][0]["status"] != "NO_INCIDENT"
+             and by_scenario[s][-1]["status"] == "RESOLVED"]
+    # "No human" means no decision in the scenario needed an approval
+    auto = [s for s in fixed if not any(r["approved"] for r in by_scenario[s])]
     resolved = [r for r in rows if r["status"] == "RESOLVED" and r["close_s"]]
     detected = [r for r in rows if r["detect_s"]]
-    first_resolve = [float(by_scenario[s][-1]["close_s"]) for s in auto]
+    first_resolve = [float(by_scenario[s][-1]["close_s"]) for s in fixed]
     noise = [s for s in by_scenario if s in EXPECT_NO_INCIDENT and by_scenario[s][0]["status"] != "NO_INCIDENT"]
     approvals = [r for r in rows if r["level"].startswith("L2")]
     incident_rows = [r for r in rows if r["status"] != "NO_INCIDENT"]
@@ -416,8 +418,9 @@ def summarize(rows):
     print("\n| Measure | Value |")
     print("|---|---|")
     print(f"| Scenarios run | {len(by_scenario)} |")
-    print(f"| Auto-resolution rate (fault scenarios ending RESOLVED, no human) | {len(auto)}/{len(faulty)} |")
-    print(f"| MTTR, injection to RESOLVED (auto-resolved scenarios) | {mean(first_resolve)} |")
+    print(f"| Fault scenarios ending RESOLVED | {len(fixed)}/{len(faulty)} |")
+    print(f"| ... of which with no human (no approval needed) | {len(auto)}/{len(faulty)} |")
+    print(f"| MTTR, injection to RESOLVED (scenarios ending RESOLVED) | {mean(first_resolve)} |")
     print(f"| Mean time to detect (injection to incident) | {mean([float(r['detect_s']) for r in detected])} |")
     print(f"| Incidents resolved / total | {len(resolved)}/{len(incident_rows)} |")
     print(f"| False alarms (incident where none was expected, S07) | {len(noise)} |")
@@ -436,8 +439,18 @@ def main():
     parser.add_argument("--llm", action="store_true", help="also run Ollama (docker compose --profile llm)")
     parser.add_argument("--approve-after", type=float, default=30,
                         help="seconds before the benchmark approves an L2 decision, like an engineer")
+    parser.add_argument("--summarize", nargs="+", metavar="CSV",
+                        help="print the tables for CSVs written earlier (rows in order) and run nothing")
     parser.add_argument("--out", default=os.path.join(REPO, "docs", "benchmark", "results.csv"))
     args = parser.parse_args()
+
+    if args.summarize:
+        rows = []
+        for path in args.summarize:
+            with open(path, newline="") as f:
+                rows.extend(csv.DictReader(f))
+        summarize(rows)
+        return
 
     if not args.fresh:
         try:
