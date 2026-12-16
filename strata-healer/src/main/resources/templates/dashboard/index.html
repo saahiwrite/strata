@@ -8,7 +8,7 @@
     <section id="approvals">
         <h2>Pending approvals <span class="badge" th:text="${#lists.size(pending)}">0</span></h2>
         <p class="empty" th:if="${#lists.isEmpty(pending)}">Nothing is waiting for approval.</p>
-        <div th:unless="${#lists.isEmpty(pending)}" class="actions" style="margin: 0 0 12px">
+        <div th:unless="${#lists.isEmpty(pending)}" class="actions" style="margin: 0 0 0.8rem">
             <label for="reviewer" class="muted">Your name</label>
             <input type="text" id="reviewer" placeholder="engineer" maxlength="60">
         </div>

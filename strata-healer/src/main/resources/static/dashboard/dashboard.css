@@ -11,52 +11,55 @@
   }
 }
 * { box-sizing: border-box; }
+/* Every size is in rem, so the whole page grows with this one value: 15px on a laptop,
+   about 19px on a 2560px-wide monitor, at most 22px. */
+html { font-size: clamp(15px, 0.35vw + 10px, 22px); }
 body { margin: 0; background: var(--bg); color: var(--text);
-  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-header { padding: 18px 24px; border-bottom: 1px solid var(--line); background: var(--panel);
-  display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
-header h1 { margin: 0; font-size: 20px; }
+  font: 1rem/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { padding: 1.2rem 1.6rem; border-bottom: 1px solid var(--line); background: var(--panel);
+  display: flex; align-items: baseline; gap: 1.067rem; flex-wrap: wrap; }
+header h1 { margin: 0; font-size: 1.333rem; }
 header .sub { color: var(--muted); }
-header nav { margin-left: auto; display: flex; gap: 12px; flex-wrap: wrap; }
+header nav { margin-left: auto; display: flex; gap: 0.8rem; flex-wrap: wrap; }
 main > * { min-width: 0; }
-main { max-width: 1200px; margin: 0 auto; padding: 20px 16px 48px; display: grid; gap: 20px; }
-section { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
-section h2 { margin: 0 0 12px; font-size: 16px; }
-.grid2 { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+main { max-width: 96rem; margin: 0 auto; padding: 1.333rem 1.067rem 3.2rem; display: grid; gap: 1.333rem; }
+section { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 0.667rem; padding: 1.067rem 1.2rem; }
+section h2 { margin: 0 0 0.8rem; font-size: 1.067rem; }
+.grid2 { display: grid; gap: 1.333rem; grid-template-columns: repeat(auto-fit, minmax(21.333rem, 1fr)); }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 .table-wrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { color: var(--muted); font-weight: 600; font-size: 13px; }
+th, td { text-align: left; padding: 0.467rem 0.667rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 0.867rem; }
 tr:last-child td { border-bottom: none; }
 .muted { color: var(--muted); }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; word-break: break-all; }
-.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600;
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.867rem; word-break: break-all; }
+.badge { display: inline-block; padding: 1px 0.533rem; border-radius: 66.6rem; font-size: 0.8rem; font-weight: 600;
   background: var(--info-bg); color: var(--accent); white-space: nowrap; }
 .badge.RESOLVED, .badge.RECOVERED, .badge.L0_AUTO, .badge.valid { background: var(--ok-bg); color: var(--ok); }
 .badge.OPEN, .badge.AWAITING_APPROVAL, .badge.L1_AUTO_UNDO, .badge.L2_APPROVAL { background: var(--warn-bg); color: var(--warn); }
 .badge.ESCALATED, .badge.FAILED, .badge.REJECTED, .badge.L3_HUMAN_ONLY, .badge.broken { background: var(--bad-bg); color: var(--bad); }
-.filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-.filters a { padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; }
+.filters { display: flex; gap: 0.533rem; flex-wrap: wrap; margin-bottom: 0.667rem; }
+.filters a { padding: 3px 0.667rem; border: 1px solid var(--line); border-radius: 66.6rem; font-size: 0.867rem; }
 .filters a.on { background: var(--accent); border-color: var(--accent); color: var(--panel); }
-.approval { border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 8px; padding: 12px 14px; }
-.approval + .approval { margin-top: 12px; }
-.approval h3 { margin: 0 0 6px; font-size: 15px; }
-.approval dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 8px 0; }
+.approval { border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 0.533rem; padding: 0.8rem 0.933rem; }
+.approval + .approval { margin-top: 0.8rem; }
+.approval h3 { margin: 0 0 0.4rem; font-size: 1rem; }
+.approval dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 0.933rem; margin: 0.533rem 0; }
 .approval dt { color: var(--muted); }
 .approval dd { margin: 0; }
-.factors { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.factors li { font-size: 12px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; }
-.actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
-button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); cursor: pointer;
+.factors { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
+.factors li { font-size: 0.8rem; padding: 1px 0.533rem; border: 1px solid var(--line); border-radius: 0.4rem; }
+.actions { display: flex; gap: 0.533rem; align-items: center; flex-wrap: wrap; margin-top: 0.667rem; }
+button { font: inherit; padding: 0.4rem 0.933rem; border-radius: 0.4rem; border: 1px solid var(--line); cursor: pointer;
   background: var(--panel); color: var(--text); }
 button.approve { background: var(--ok); border-color: var(--ok); color: var(--panel); font-weight: 600; }
 button.deny { color: var(--bad); border-color: var(--bad); }
 button:disabled { opacity: .5; cursor: default; }
-input[type=text] { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line);
+input[type=text] { font: inherit; padding: 0.333rem 0.533rem; border-radius: 0.4rem; border: 1px solid var(--line);
   background: var(--bg); color: var(--text); }
-.message { font-size: 13px; }
+.message { font-size: 0.867rem; }
 .message.error { color: var(--bad); }
 .empty { color: var(--muted); margin: 4px 0; }
-.chain { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.chain { display: flex; align-items: center; gap: 0.667rem; flex-wrap: wrap; }
