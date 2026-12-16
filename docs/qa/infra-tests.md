@@ -7,7 +7,7 @@ rules, policy and target services.
 
 Every result below comes from a real run on 2026-11-27, on main at `4d073da`.
 QA-INF-23 and QA-INF-29 to QA-INF-31 were run again on 2026-11-30 for the proxy fix (#89).
-QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04. QA-INF-43 to QA-INF-46 were run on 2026-12-04, on main at `4c4b97e`. QA-INF-47 and QA-INF-48 were run on 2026-12-05, on main at `9dab100`. QA-INF-49 to QA-INF-54 were run on 2026-12-06, on main at `fb1abcf`. QA-INF-55 and QA-INF-56 were run on 2026-12-07, on main at `2bc835b` plus the #102 fix. QA-INF-57 to QA-INF-63 were run on 2026-12-08 from a fresh clone of main at `1b6db6a`.
+QA-INF-32 and QA-INF-33 were run on 2026-12-01. QA-INF-34 to QA-INF-41 were run on 2026-12-02. QA-INF-12 and QA-INF-42 were run again on 2026-12-04. QA-INF-43 to QA-INF-46 were run on 2026-12-04, on main at `4c4b97e`. QA-INF-47 and QA-INF-48 were run on 2026-12-05, on main at `9dab100`. QA-INF-49 to QA-INF-54 were run on 2026-12-06, on main at `fb1abcf`. QA-INF-55 and QA-INF-56 were run on 2026-12-07, on main at `2bc835b` plus the #102 fix. QA-INF-57 to QA-INF-63 were run on 2026-12-08 from a fresh clone of main at `1b6db6a`. QA-INF-64 to QA-INF-68 were worked out on 2026-12-16 from the benchmark CSVs on main at `607c8e4` (runs from 2026-12-10, #109).
 
 ## How we test this part
 
@@ -156,8 +156,8 @@ In all four the time from pending to firing matched the rule's `for:` exactly
 (30s, 30s, 15s, 15s), and Alertmanager had the alert within the same 0.5s poll.
 Each alert opened exactly one incident. The slowest part is always the 1m
 `rate()` window: HighLatency took a full minute to clear after the reset.
-GatewayDown is the first live test of S18's alert; the S18 benchmark run still
-waits on #72.
+GatewayDown is the first live test of S18's alert. The S18 benchmark run came
+later (#109, 2026-12-10): GatewayDown fired in all three modes, see QA-INF-68.
 
 #### Alertmanager delivery to the healer (2026-12-06)
 
@@ -186,6 +186,54 @@ and the comment in `alertmanager.yml` now give 5m to 5m30s. Resolved calls can a
 
 A first try of the script was thrown away because the Mac went to sleep during
 the 5 minute wait and the timers stopped. The run above used `caffeinate -i`.
+
+#### Detection time across the benchmark (2026-12-16)
+
+The live checks above ran each alert once. The benchmark (#46, #109) ran S01-S18
+in three healer modes: full, rules-only and off. `detect_s` in those CSVs is the
+time from injection to the incident opening. That is all monitoring: the 5s
+scrape and rule evaluation, the rule's `for:`, Alertmanager's 5s `group_wait`.
+The healer mode does not touch any of it, so the same fault should be detected in
+about the same time in every mode. `scenarios/detect_summary.py` reads the CSVs
+and prints the first incident of each scenario per alert:
+
+```
+python3 scenarios/detect_summary.py --exclude S13 docs/benchmark/modes/*.csv
+```
+
+S13 (traffic spike) is left out: the spike takes minutes to cause anything (284s
+to HighMemory in full mode, 233s to HighLatency in rules-only), so its time is
+about the load, not the alert. Later incidents in one scenario are left out too,
+because their time still counts from the first injection.
+
+| Alert | First incidents | Min | Median | Max | Median, full | Median, off | Median, rules-only |
+|---|---|---|---|---|---|---|---|
+| ServiceDown | 11 | 12 s | 14 s | 20 s | 14 s | 16 s | 13 s |
+| HighLatency | 10 | 29 s | 38 s | 48 s | 36 s | 39 s | 38 s |
+| HighMemory | 2 | 42 s | 42.5 s | 43 s | 42 s | 43 s | - |
+| HighErrorRate | 16 | 34 s | 45.5 s | 99 s | 57.5 s | 68 s | 37 s |
+| GatewayDown | 3 | 19 s | 23 s | 42 s | 23 s | 19 s | 42 s |
+
+(No HighMemory row for rules-only: in its S11, HighLatency fired first.)
+
+| ID | What | Req. | Expected | Observed | Result |
+|---|---|---|---|---|---|
+| QA-INF-64 | ServiceDown, S01-S04, 3 modes | FR2 | `for:` 10s plus up to 15s of scrape, evaluation and `group_wait`, so 10-25s, about the same in every mode | 12-20s in all 11 first incidents. Medians 13s, 14s, 16s | Pass |
+| QA-INF-65 | HighLatency, S08-S11, 3 modes | FR2 | p95 over 1s, then `for:` 30s, so under a minute, same in every mode | 29-48s in all 10. Medians 36s, 38s, 39s | Pass |
+| QA-INF-66 | HighMemory, S11, full and off | FR2 | Heap over 50%, then `for:` 15s | 42s and 43s | Pass |
+| QA-INF-67 | HighErrorRate, S05, S06, S14-S17, 3 modes | FR2 | Error ratio over 20% on the 1m rate, then `for:` 30s. At 100% errors that is about 35-45s; at 30% it is slower, since the 1m window has to fill up past 20% first | S05 (100%): 37s, 40s, 43s. S06 (30%): 88s, 91s, 99s, so slow but steady across modes. S15: 39s, 48s. S14 (bad deploy, includes the deploy itself): 68s, 75s. Two single slow cases: S16 off 73s (34s and 37s in the others) and S17 full 78s (36s and 39s) | Pass, 2 outliers |
+| QA-INF-68 | GatewayDown, S18, 3 modes | FR2 | Probe fails at the next 5s scrape, then `for:` 15s, so about 20-25s, as in QA-INF-46 (firing at 20s) | 19s (off), 23s (full), 42s (rules-only) | Pass, 1 outlier |
+
+What this shows: for the same fault, ServiceDown, HighLatency and HighMemory
+are detected within a few seconds of each other in every mode, and inside the
+times the rules allow. So the healer mode does not change detection, and the
+MTTR differences in the benchmark come from the healer, not from monitoring.
+S06 is slow in every mode (about 90s against about 40s for S05). That is the 1m
+`rate()` window, not a bug: at 30% errors it takes most of a minute for the
+ratio to pass 20%. Three single runs were slower than the other two modes by
+30-40s (S16 off, S17 full, S18 rules-only). Each mode ran once, so I can't tell
+if these are a pattern. Repeating S16-S18 a few times would tell. No defect
+logged.
 
 #### Fresh-clone check of the README (2026-12-08, #48)
 
@@ -272,7 +320,7 @@ D-4 fix added a few). Writing them also found D-4.
 
 ## Summary
 
-62 of 63 checks pass now. The one failure is QA-INF-61 (D-6, open, in a script outside this area). On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
+67 of 68 checks pass now. The one failure is QA-INF-61 (D-6, open, in a script outside this area). On the first run (2026-11-27) 26 of 27 passed. The alerts fire at the thresholds and times we designed
 and stay quiet while a service or the gateway is still starting. The verifier only
 reports recovery after 3 healthy checks in a row. On the live stack a crashed
 service went from `docker stop` to verified recovery in about 36s. The one failure
@@ -299,6 +347,12 @@ The README worked unchanged: build, `compose up`, both use cases and `mvn verify
 in about 7 minutes of machine time. It found D-6, a silent exit in `heal-check.sh`
 when it runs right after S14.
 
+QA-INF-64 to QA-INF-68 used the benchmark's three modes as repeat runs of the
+alerts. Detection was the same in every mode within a few seconds for
+ServiceDown, HighLatency and HighMemory, so the benchmark's MTTR differences
+come from the healer. Three single runs were 30-40s slower than the others
+(S16, S17, S18); one run per mode is not enough to say why.
+
 Limits: alert timing depends on the 5s scrape interval, so live numbers vary by a
 few seconds between runs. The live checks above were run once; repeated runs are
-in the benchmark (#46).
+in the benchmark (#46), and QA-INF-64 to QA-INF-68 compare them.
